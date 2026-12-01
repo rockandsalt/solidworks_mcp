@@ -225,6 +225,4 @@ mcp.call("create_drawing_view", model=str(assembly), at_mm=[110, 200], scale="1:
 asm2 = [v["name"] for s in mcp.call("inspect_drawing").json["sheets"] for v in s["views"]][0]
 r = mcp.call("add_balloons", view=asm2, style="split_circle",
              text="custom", custom_text="EF", lower_text="custom", lower_custom_text="GH")
-print(r.text)
-b = last_json(r.text)[0]["balloon"]
-assert b["shows"] == "EF" and b["lower"] == "GH", b
+assert all(e["balloon"]["shows"] == "EF" and e["balloon"]["lower"] == "GH" for e in last_json(r.text)), r.text
