@@ -1,0 +1,31 @@
+{
+  "manifest_version": "0.3",
+  "name": "solidworks-mcp",
+  "display_name": "SolidWorks MCP",
+  "version": "{{VERSION}}",
+  "description": "Model in SOLIDWORKS: sketches, features, assemblies, drawings, GD&T. Needs the sld_mcp add-in installer.",
+  "long_description": "Drives a running SOLIDWORKS through the sld_mcp add-in: sketch, build and edit features, assemble components, make drawings with GD&T, and inspect the result, including rendered images of models and sheets.\n\n**This bundle is only the MCP server.** The SOLIDWORKS add-in it talks to needs a one-time install with admin rights: run `sld_mcp-setup-<version>.exe` from https://github.com/rockandsalt/solidworks_mcp/releases (leave the Claude Desktop / Codex boxes unticked if you installed this bundle), then restart SOLIDWORKS.\n\nRequires Windows 10/11 x64 and SOLIDWORKS 2025 or newer.",
+  "author": {
+    "name": "mwang",
+    "url": "https://github.com/rockandsalt"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rockandsalt/solidworks_mcp.git"
+  },
+  "homepage": "https://github.com/rockandsalt/solidworks_mcp",
+  "support": "https://github.com/rockandsalt/solidworks_mcp/issues",
+  "license": "AGPL-3.0-only",
+  "keywords": ["solidworks", "cad", "mechanical", "drawings", "gd&t"],
+  "server": {
+    "type": "binary",
+    "entry_point": "server/mcp_server.exe",
+    "mcp_config": {
+      "command": "${__dirname}/server/mcp_server.exe",
+      "args": []
+    }
+  },
+  "compatibility": {
+    "platforms": ["win32"]
+  }
+}

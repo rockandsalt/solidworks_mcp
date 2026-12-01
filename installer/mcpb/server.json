@@ -1,0 +1,21 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.rockandsalt/solidworks-mcp",
+  "title": "SolidWorks MCP",
+  "description": "Model in SOLIDWORKS: parts, assemblies, drawings, GD&T. Needs the sld_mcp add-in installer.",
+  "repository": {
+    "url": "https://github.com/rockandsalt/solidworks_mcp",
+    "source": "github"
+  },
+  "version": "{{VERSION}}",
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/rockandsalt/solidworks_mcp/releases/download/{{VERSION}}/solidworks-mcp-{{VERSION}}.mcpb",
+      "fileSha256": "{{SHA256}}",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

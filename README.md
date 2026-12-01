@@ -23,6 +23,12 @@ MCP client ──stdio──▶ mcp_server.exe ──gRPC (localhost)──▶ s
    server with them.
 3. Start SOLIDWORKS. The add-in loads at startup.
 
+**Installed the server from an MCP registry or a `.mcpb` bundle?** That is
+only the MCP server; it still needs the SOLIDWORKS add-in. Run the setup
+`.exe` from [Releases](../../releases) once (leave the Claude Desktop / Codex
+boxes unticked, so the client doesn't get a second copy of the server), then
+restart SOLIDWORKS.
+
 For other MCP clients, point them at `C:\Program Files\SolidWorks MCP\mcp_server.exe`
 (stdio, no arguments). For example, with Claude Code:
 
@@ -71,12 +77,19 @@ installed. For the installer you also need NSIS.
 ```powershell
 .\build.ps1                      # add-in (Debug) + server
 .\build.ps1 -Target register     # register the add-in (admin, once)
-.\build.ps1 -Target installer    # Release builds + setup .exe in installer\out
+.\build.ps1 -Target installer    # Release builds + setup .exe, .mcpb, server.json in installer\out
 .\build.ps1 -Target test         # C++ tests, no SOLIDWORKS needed
 ```
 
 SOLIDWORKS locks the add-in DLL, so close it before rebuilding the add-in and
 restart it to load the new build.
+
+To release to the [MCP Registry](https://registry.modelcontextprotocol.io):
+upload `sld_mcp-setup-<version>.exe` and `solidworks-mcp-<version>.mcpb` to
+the GitHub release tagged `<version>` (the registry entry points at that URL),
+then, from `installer\out`, run `mcp-publisher login github` and
+`mcp-publisher publish` (it reads `server.json` there). The bundle and entry
+come from `installer\mcpb\`; Node.js (`npx`) is needed to pack the bundle.
 
 The Rust code is kept `cargo fmt`-clean (CI checks it). To have commits
 refused when it isn't, enable the repo's hooks once per clone:

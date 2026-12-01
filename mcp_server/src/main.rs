@@ -4547,7 +4547,10 @@ impl SolidWorksTools {
         let message = match status.code() {
             Code::Unavailable => format!(
                 "can't reach the sld_mcp add-in{} -- open SolidWorks with the \
-                 sld_mcp add-in enabled ({})",
+                 sld_mcp add-in enabled ({}). Not installed? This server \
+                 (e.g. from an MCP registry) needs the add-in: run \
+                 sld_mcp-setup-<version>.exe from {RELEASES_URL}, then \
+                 restart SolidWorks",
                 self.addin
                     .endpoint()
                     .map(|at| format!(" at {at}"))
@@ -4646,6 +4649,9 @@ impl ServerHandler for SolidWorksTools {
             .with_instructions(INSTRUCTIONS)
     }
 }
+
+/// Where the add-in installer is, for a server installed without it.
+const RELEASES_URL: &str = "https://github.com/rockandsalt/solidworks_mcp/releases";
 
 /// Cross-tool guidance, sent once in the initialize result.
 const INSTRUCTIONS: &str = "Drives a running SolidWorks through its sld_mcp add-in, on localhost. Tools work \
