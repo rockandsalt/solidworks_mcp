@@ -88,7 +88,9 @@ To release to the [MCP Registry](https://registry.modelcontextprotocol.io):
 upload `sld_mcp-setup-<version>.exe` and `solidworks-mcp-<version>.mcpb` to
 the GitHub release tagged `<version>` (the registry entry points at that URL),
 then, from `installer\out`, run `mcp-publisher login github` and
-`mcp-publisher publish` (it reads `server.json` there). The bundle and entry
+`mcp-publisher publish` (it reads `server.json` there). `server.json` holds the
+bundle's SHA-256, so upload and publish from the same build: rebuilding
+means uploading again. The bundle and entry
 come from `installer\mcpb\`; Node.js (`npx`) is needed to pack the bundle.
 
 The Rust code is kept `cargo fmt`-clean (CI checks it). To have commits

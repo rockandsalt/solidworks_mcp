@@ -307,6 +307,11 @@ function Build-Mcpb {
     $sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $bundle).Hash.ToLower()
     $serverJson = Get-Content -LiteralPath (Join-Path $root 'installer\mcpb\server.json') -Raw
     $serverJson = $serverJson.Replace('{{VERSION}}', $version).Replace('{{SHA256}}', $sha256)
+    # The registry entry's URL is written by hand in server.json: fail if it names another file.
+    $identifier = ($serverJson | ConvertFrom-Json).packages[0].identifier
+    if (-not $identifier.EndsWith('/' + (Split-Path $bundle -Leaf))) {
+        throw "installer\mcpb\server.json points at $identifier, not $(Split-Path $bundle -Leaf)."
+    }
     [IO.File]::WriteAllText((Join-Path $outDir 'server.json'), $serverJson, $utf8)
     Write-Host "    $bundle" -ForegroundColor Green
     Write-Host "    $(Join-Path $outDir 'server.json') (publish after uploading the bundle to release $version)" -ForegroundColor Green

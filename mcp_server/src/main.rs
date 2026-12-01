@@ -4547,10 +4547,7 @@ impl SolidWorksTools {
         let message = match status.code() {
             Code::Unavailable => format!(
                 "can't reach the sld_mcp add-in{} -- open SolidWorks with the \
-                 sld_mcp add-in enabled ({}). Not installed? This server \
-                 (e.g. from an MCP registry) needs the add-in: run \
-                 sld_mcp-setup-{VERSION}.exe from {RELEASES_URL}/tag/{VERSION}, \
-                 then restart SolidWorks",
+                 sld_mcp add-in enabled ({})",
                 self.addin
                     .endpoint()
                     .map(|at| format!(" at {at}"))
@@ -4561,8 +4558,8 @@ impl SolidWorksTools {
             // than the add-in, which then lacks the RPC.
             Code::Unimplemented => format!(
                 "the sld_mcp add-in is older than this server ({VERSION}): run \
-                 sld_mcp-setup-{VERSION}.exe from {RELEASES_URL}/tag/{VERSION}, \
-                 then restart SolidWorks ({})",
+                 the setup .exe from {RELEASES_URL}/tag/{VERSION}, then \
+                 restart SolidWorks ({})",
                 status.message()
             ),
             Code::Unauthenticated => format!(
@@ -4720,5 +4717,13 @@ mod tests {
         tools.sort();
         grouped.sort();
         assert_eq!(tools, grouped);
+    }
+
+    #[test]
+    fn unimplemented_rpc_points_at_the_matching_release() {
+        let tools = SolidWorksTools::new(AddinClient::new(), toolsets::Filter::default());
+        let error = tools.addin_error(tonic::Status::unimplemented(""));
+        let url = format!("{RELEASES_URL}/tag/{VERSION}");
+        assert!(error.message.contains(&url), "{}", error.message);
     }
 }

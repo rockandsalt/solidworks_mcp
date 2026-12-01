@@ -51,8 +51,13 @@ pub fn find() -> Result<Target, String> {
     };
     choose(pinned, live_instances()).ok_or_else(|| match instances_dir() {
         Some(dir) => format!(
-            "no running SolidWorks has the add-in loaded (no instance file in {})",
-            dir.display()
+            // Only here, not on a failed connection: an instance file means it's installed.
+            "no running SolidWorks has the add-in loaded (no instance file in {}). \
+             Not installed? This server (e.g. from an MCP registry) needs the add-in: \
+             run the setup .exe from {}/tag/{}, then restart SolidWorks",
+            dir.display(),
+            crate::RELEASES_URL,
+            crate::VERSION
         ),
         None => "LOCALAPPDATA isn't set, so the add-in's instance file can't be found".to_string(),
     })
