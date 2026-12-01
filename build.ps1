@@ -13,7 +13,8 @@
     .\build.ps1 -Target test-session             # open the MCP test session in its own window
     .\build.ps1 -Cycle                           # stop the test session, build both, resume it
     .\build.ps1 -Target server -Cycle            # same, MCP server only
-    .\build.ps1 -Target installer                # Release builds + NSIS setup in installer\out
+    .\build.ps1 -Target installer                # Release builds + NSIS setup, .mcpb bundle and
+                                                 # MCP Registry server.json in installer\out
 
 .NOTES
     SolidWorks is started and closed by hand; the add-in build still stops
@@ -273,15 +274,55 @@ function Find-MakeNsis {
     throw "makensis.exe not found -- install NSIS from https://nsis.sourceforge.io, or set MAKENSIS to its full path."
 }
 
+function Get-ServerVersion {
+    $cargoToml = Join-Path $serverDir 'Cargo.toml'
+    $versionMatch = Select-String -LiteralPath $cargoToml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+    if (-not $versionMatch) { throw "No version found in $cargoToml." }
+    $versionMatch.Matches[0].Groups[1].Value
+}
+
+# The MCP server alone as an MCP Bundle, for the MCP Registry and clients that
+# install .mcpb files; the add-in still comes from the setup .exe. Also fills
+# in installer\out\server.json, the registry entry, which points at the bundle
+# on the GitHub release tagged with the version.
+function Build-Mcpb {
+    if (-not (Get-Command npx -ErrorAction SilentlyContinue)) {
+        throw "npx not found on PATH -- install Node.js to pack the .mcpb bundle."
+    }
+    $version = Get-ServerVersion
+    $outDir = Join-Path $root 'installer\out'
+    $stage = Join-Path $outDir 'mcpb'
+    $bundle = Join-Path $outDir "solidworks-mcp-$version.mcpb"
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path (Join-Path $stage 'server') | Out-Null
+    Copy-Item -LiteralPath $exe -Destination (Join-Path $stage 'server\mcp_server.exe')
+    # No BOM: Windows PowerShell's UTF8 encoding writes one, and JSON parsers reject it.
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    $manifest = (Get-Content -LiteralPath (Join-Path $root 'installer\mcpb\manifest.json') -Raw).Replace('{{VERSION}}', $version)
+    [IO.File]::WriteAllText((Join-Path $stage 'manifest.json'), $manifest, $utf8)
+
+    Write-Step "MCP bundle: mcpb pack ($version)"
+    & npx --yes '@anthropic-ai/mcpb@2.1.2' pack $stage $bundle
+    if ($LASTEXITCODE -ne 0) { throw "mcpb pack failed with exit code $LASTEXITCODE." }
+    $sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $bundle).Hash.ToLower()
+    $serverJson = Get-Content -LiteralPath (Join-Path $root 'installer\mcpb\server.json') -Raw
+    $serverJson = $serverJson.Replace('{{VERSION}}', $version).Replace('{{SHA256}}', $sha256)
+    # The registry entry's URL is written by hand in server.json: fail if it names another file.
+    $identifier = ($serverJson | ConvertFrom-Json).packages[0].identifier
+    if (-not $identifier.EndsWith('/' + (Split-Path $bundle -Leaf))) {
+        throw "installer\mcpb\server.json points at $identifier, not $(Split-Path $bundle -Leaf)."
+    }
+    [IO.File]::WriteAllText((Join-Path $outDir 'server.json'), $serverJson, $utf8)
+    Write-Host "    $bundle" -ForegroundColor Green
+    Write-Host "    $(Join-Path $outDir 'server.json') (publish after uploading the bundle to release $version)" -ForegroundColor Green
+}
+
 function Build-Installer {
     $makensis = Find-MakeNsis
     foreach ($file in $dll, $exe) {
         if (-not (Test-Path -LiteralPath $file)) { throw "$file not found -- the build didn't produce it." }
     }
-    $cargoToml = Join-Path $serverDir 'Cargo.toml'
-    $versionMatch = Select-String -LiteralPath $cargoToml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
-    if (-not $versionMatch) { throw "No version found in $cargoToml." }
-    $version = $versionMatch.Matches[0].Groups[1].Value
+    $version = Get-ServerVersion
 
     $outDir = Join-Path $root 'installer\out'
     New-Item -ItemType Directory -Force -Path $outDir | Out-Null
@@ -435,7 +476,7 @@ switch ($Target) {
     'test'     { Test-Addin }
     'register' { Register-Addin }
     'test-session' { Start-TestSession }
-    'installer' { Build-Addin; Build-Server; Build-Installer }
+    'installer' { Build-Addin; Build-Server; Build-Installer; Build-Mcpb }
 }
 # Only reached when the builds succeeded: after a failed build there's nothing
 # new to test, so the test session stays closed until the next good build.

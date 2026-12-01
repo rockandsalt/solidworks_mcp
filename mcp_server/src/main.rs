@@ -4554,6 +4554,14 @@ impl SolidWorksTools {
                     .unwrap_or_default(),
                 status.message()
             ),
+            // A server installed on its own (registry, .mcpb) can be newer
+            // than the add-in, which then lacks the RPC.
+            Code::Unimplemented => format!(
+                "the sld_mcp add-in is older than this server ({VERSION}): run \
+                 the setup .exe from {RELEASES_URL}/tag/{VERSION}, then \
+                 restart SolidWorks ({})",
+                status.message()
+            ),
             Code::Unauthenticated => format!(
                 "the sld_mcp add-in{} refused the call: {}",
                 self.addin
@@ -4647,6 +4655,11 @@ impl ServerHandler for SolidWorksTools {
     }
 }
 
+/// Where the add-in installer is, for a server installed without it.
+const RELEASES_URL: &str = "https://github.com/rockandsalt/solidworks_mcp/releases";
+/// The add-in this server was built with; releases ship both under this tag.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// Cross-tool guidance, sent once in the initialize result.
 const INSTRUCTIONS: &str = "Drives a running SolidWorks through its sld_mcp add-in, on localhost. Tools work \
                  on the active document; those that change a part or assembly need no sketch open \
@@ -4704,5 +4717,13 @@ mod tests {
         tools.sort();
         grouped.sort();
         assert_eq!(tools, grouped);
+    }
+
+    #[test]
+    fn unimplemented_rpc_points_at_the_matching_release() {
+        let tools = SolidWorksTools::new(AddinClient::new(), toolsets::Filter::default());
+        let error = tools.addin_error(tonic::Status::unimplemented(""));
+        let url = format!("{RELEASES_URL}/tag/{VERSION}");
+        assert!(error.message.contains(&url), "{}", error.message);
     }
 }
