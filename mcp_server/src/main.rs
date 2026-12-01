@@ -4549,12 +4549,20 @@ impl SolidWorksTools {
                 "can't reach the sld_mcp add-in{} -- open SolidWorks with the \
                  sld_mcp add-in enabled ({}). Not installed? This server \
                  (e.g. from an MCP registry) needs the add-in: run \
-                 sld_mcp-setup-<version>.exe from {RELEASES_URL}, then \
-                 restart SolidWorks",
+                 sld_mcp-setup-{VERSION}.exe from {RELEASES_URL}/tag/{VERSION}, \
+                 then restart SolidWorks",
                 self.addin
                     .endpoint()
                     .map(|at| format!(" at {at}"))
                     .unwrap_or_default(),
+                status.message()
+            ),
+            // A server installed on its own (registry, .mcpb) can be newer
+            // than the add-in, which then lacks the RPC.
+            Code::Unimplemented => format!(
+                "the sld_mcp add-in is older than this server ({VERSION}): run \
+                 sld_mcp-setup-{VERSION}.exe from {RELEASES_URL}/tag/{VERSION}, \
+                 then restart SolidWorks ({})",
                 status.message()
             ),
             Code::Unauthenticated => format!(
@@ -4652,6 +4660,8 @@ impl ServerHandler for SolidWorksTools {
 
 /// Where the add-in installer is, for a server installed without it.
 const RELEASES_URL: &str = "https://github.com/rockandsalt/solidworks_mcp/releases";
+/// The add-in this server was built with; releases ship both under this tag.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Cross-tool guidance, sent once in the initialize result.
 const INSTRUCTIONS: &str = "Drives a running SolidWorks through its sld_mcp add-in, on localhost. Tools work \
