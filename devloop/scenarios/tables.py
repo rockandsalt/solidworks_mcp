@@ -151,6 +151,11 @@ shown = {a["balloon"]["component"]: a["balloon"]["shows"]
 print("balloons after renumbering:", shown)
 assert "9" in shown.values(), shown
 mcp.call("edit_drawing_table", name=bom["name"], cells=[{"row": 1, "column": 0, "text": "1"}])
+# Custom texts are set on the note after the insert (issue #8: the upper one showed "?").
+r = mcp.call("add_balloons", view=asm_name, components=["tables-plate-1"], style="split_circle",
+             text="custom", custom_text="AB", lower_text="custom", lower_custom_text="CD")
+b = last_json(r.text)[0]["balloon"]
+assert b["shows"] == "AB" and b["lower"] == "CD", b
 
 # ---- Hole table ------------------------------------------------------------------
 pv = [v for s in mcp.call("inspect_drawing", view=plate_name, include_vertices=True).json["sheets"] for v in s["views"]
