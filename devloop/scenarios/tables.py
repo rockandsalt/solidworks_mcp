@@ -218,3 +218,13 @@ f2 = {f["property"]: f for f in last_json(r.text)["fields"]}
 assert "PLATE, 4 HOLES" in f2["Description"]["note_shows"], f2["Description"]
 assert f2["CheckedBy"]["value"] == "QA", f2["CheckedBy"]
 mcp.call("render_drawing", sheet="Sheet2", max_px=1600)
+# Auto Balloon drops both custom texts too (issue #8). A new drawing: Auto Balloon
+# skips items ballooned in any view of this one.
+mcp.call("create_drawing", paper_size="A3")
+mcp.call("create_drawing_view", model=str(assembly), at_mm=[110, 200], scale="1:1")
+asm2 = [v["name"] for s in mcp.call("inspect_drawing").json["sheets"] for v in s["views"]][0]
+r = mcp.call("add_balloons", view=asm2, style="split_circle",
+             text="custom", custom_text="EF", lower_text="custom", lower_custom_text="GH")
+print(r.text)
+b = last_json(r.text)[0]["balloon"]
+assert b["shows"] == "EF" and b["lower"] == "GH", b

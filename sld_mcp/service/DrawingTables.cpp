@@ -857,19 +857,16 @@ namespace
 			o->put_Size(r.size());
 		if (r.has_upper_content())
 			o->put_UpperTextContent(r.upper_content());
-		if (!r.upper_text().empty())
-			o->put_UpperText(FromUtf8(r.upper_text()));
 		if (r.has_lower_content())
 			o->put_LowerTextContent(r.lower_content());
-		if (!r.lower_text().empty())
-			o->put_LowerText(FromUtf8(r.lower_text()));
 		if (r.has_layer())
 			o->put_Layername(FromUtf8(r.layer()));
 	}
 
 	// The options' custom texts don't reach a BOM balloon (the upper one never,
-	// Auto Balloon's neither): set them on the note. Note: SetBomBalloonText
-	// takes swDetailingNoteTextContent_e (custom = 1), not swBalloonTextContent_e.
+	// Auto Balloon's neither), so the options don't get them: set them on the
+	// note. Note: SetBomBalloonText takes swDetailingNoteTextContent_e
+	// (custom = 1), not swBalloonTextContent_e.
 	bool SetCustomBalloonText(INote* note, const sld_mcp::v1::AddBalloonsRequest& r)
 	{
 		const bool upperCustom = r.has_upper_content() && r.upper_content() == swBalloonTextCustom;
@@ -878,10 +875,12 @@ namespace
 			return true;
 		long upperStyle = 0, lowerStyle = 0;
 		ATL::CComBSTR upper, lower;
-		note->GetBomBalloonTextStyle(VARIANT_TRUE, &upperStyle);
-		note->GetBomBalloonText(VARIANT_TRUE, &upper);
-		note->GetBomBalloonTextStyle(VARIANT_FALSE, &lowerStyle);
-		note->GetBomBalloonText(VARIANT_FALSE, &lower);
+		// The half that isn't custom is written back as read: a failed read would blank it.
+		if (FAILED(note->GetBomBalloonTextStyle(VARIANT_TRUE, &upperStyle)) ||
+			FAILED(note->GetBomBalloonText(VARIANT_TRUE, &upper)) ||
+			FAILED(note->GetBomBalloonTextStyle(VARIANT_FALSE, &lowerStyle)) ||
+			FAILED(note->GetBomBalloonText(VARIANT_FALSE, &lower)))
+			return false;
 		if (upperCustom)
 			upperStyle = swDetailingNoteTextCustom, upper = FromUtf8(r.upper_text());
 		if (lowerCustom)
