@@ -151,6 +151,11 @@ shown = {a["balloon"]["component"]: a["balloon"]["shows"]
 print("balloons after renumbering:", shown)
 assert "9" in shown.values(), shown
 mcp.call("edit_drawing_table", name=bom["name"], cells=[{"row": 1, "column": 0, "text": "1"}])
+# Custom texts are set on the note after the insert (issue #8: the upper one showed "?").
+r = mcp.call("add_balloons", view=asm_name, components=["tables-plate-1"], style="split_circle",
+             text="custom", custom_text="AB", lower_text="custom", lower_custom_text="CD")
+b = last_json(r.text)[0]["balloon"]
+assert b["shows"] == "AB" and b["lower"] == "CD", b
 
 # ---- Hole table ------------------------------------------------------------------
 pv = [v for s in mcp.call("inspect_drawing", view=plate_name, include_vertices=True).json["sheets"] for v in s["views"]
@@ -213,3 +218,11 @@ f2 = {f["property"]: f for f in last_json(r.text)["fields"]}
 assert "PLATE, 4 HOLES" in f2["Description"]["note_shows"], f2["Description"]
 assert f2["CheckedBy"]["value"] == "QA", f2["CheckedBy"]
 mcp.call("render_drawing", sheet="Sheet2", max_px=1600)
+# Auto Balloon drops both custom texts too (issue #8). A new drawing: Auto Balloon
+# skips items ballooned in any view of this one.
+mcp.call("create_drawing", paper_size="A3")
+mcp.call("create_drawing_view", model=str(assembly), at_mm=[110, 200], scale="1:1")
+asm2 = [v["name"] for s in mcp.call("inspect_drawing").json["sheets"] for v in s["views"]][0]
+r = mcp.call("add_balloons", view=asm2, style="split_circle",
+             text="custom", custom_text="EF", lower_text="custom", lower_custom_text="GH")
+assert all(e["balloon"]["shows"] == "EF" and e["balloon"]["lower"] == "GH" for e in last_json(r.text)), r.text

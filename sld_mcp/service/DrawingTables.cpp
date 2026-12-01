@@ -857,14 +857,36 @@ namespace
 			o->put_Size(r.size());
 		if (r.has_upper_content())
 			o->put_UpperTextContent(r.upper_content());
-		if (!r.upper_text().empty())
-			o->put_UpperText(FromUtf8(r.upper_text()));
 		if (r.has_lower_content())
 			o->put_LowerTextContent(r.lower_content());
-		if (!r.lower_text().empty())
-			o->put_LowerText(FromUtf8(r.lower_text()));
 		if (r.has_layer())
 			o->put_Layername(FromUtf8(r.layer()));
+	}
+
+	// The options' custom texts don't reach a BOM balloon (the upper one never,
+	// Auto Balloon's neither), so the options don't get them: set them on the
+	// note. Note: SetBomBalloonText takes swDetailingNoteTextContent_e
+	// (custom = 1), not swBalloonTextContent_e.
+	bool SetCustomBalloonText(INote* note, const sld_mcp::v1::AddBalloonsRequest& r)
+	{
+		const bool upperCustom = r.has_upper_content() && r.upper_content() == swBalloonTextCustom;
+		const bool lowerCustom = r.has_lower_content() && r.lower_content() == swBalloonTextCustom;
+		if (!upperCustom && !lowerCustom)
+			return true;
+		long upperStyle = 0, lowerStyle = 0;
+		ATL::CComBSTR upper, lower;
+		// The half that isn't custom is written back as read: a failed read would blank it.
+		if (FAILED(note->GetBomBalloonTextStyle(VARIANT_TRUE, &upperStyle)) ||
+			FAILED(note->GetBomBalloonText(VARIANT_TRUE, &upper)) ||
+			FAILED(note->GetBomBalloonTextStyle(VARIANT_FALSE, &lowerStyle)) ||
+			FAILED(note->GetBomBalloonText(VARIANT_FALSE, &lower)))
+			return false;
+		if (upperCustom)
+			upperStyle = swDetailingNoteTextCustom, upper = FromUtf8(r.upper_text());
+		if (lowerCustom)
+			lowerStyle = swDetailingNoteTextCustom, lower = FromUtf8(r.lower_text());
+		VARIANT_BOOL ok = VARIANT_FALSE;
+		return SUCCEEDED(note->SetBomBalloonText(upperStyle, upper, lowerStyle, lower, &ok)) && ok;
 	}
 
 	// The view's stand-in for a component of its assembly, by the
@@ -1026,6 +1048,8 @@ grpc::Status SolidWorksService::AddBalloons(grpc::ServerContext* context,
 						ATL::CComPtr<IDispatch> a;
 						if (SUCCEEDED(note->GetAnnotation(&a)) && a)
 							made.push_back(ATL::CComPtr<IAnnotation>(ATL::CComQIPtr<IAnnotation>(a.p)));
+						if (!SetCustomBalloonText(note, *request))
+							status = grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks didn't take the balloons' custom text");
 					}
 				if (made.empty())
 					return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "SolidWorks added no balloons to " +
@@ -1061,7 +1085,9 @@ grpc::Status SolidWorksService::AddBalloons(grpc::ServerContext* context,
 					}
 					ATL::CComQIPtr<IAnnotation> annotation(a.p);
 					made.push_back(ATL::CComPtr<IAnnotation>(annotation));
-					if (positions[i])
+					if (!SetCustomBalloonText(note, *request))
+						status = grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks didn't take " + which + "'s custom text");
+					else if (positions[i])
 					{
 						VARIANT_BOOL moved = VARIANT_FALSE;
 						if (FAILED(annotation->SetPosition2(positions[i]->x(), positions[i]->y(), 0.0, &moved)) || !moved)
