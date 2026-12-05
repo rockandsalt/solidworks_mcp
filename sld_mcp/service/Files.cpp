@@ -31,7 +31,7 @@ namespace
 			return status;
 		auto set = [&](long pref, long value, const char* what) {
 			VARIANT_BOOL ok = VARIANT_FALSE;
-			HRESULT hr = ext->SetUserPreferenceInteger(pref, swDetailingNoOptionSpecified, value, &ok);
+			const HRESULT hr = ext->SetUserPreferenceInteger(pref, swDetailingNoOptionSpecified, value, &ok);
 			if (FAILED(hr))
 				return ComError("IModelDocExtension::SetUserPreferenceInteger", hr);
 			long now = -1;
@@ -59,7 +59,8 @@ namespace
 	// Title, type, file and units of a document.
 	grpc::Status DescribeDocument(IModelDoc2* doc, sld_mcp::v1::Document* out)
 	{
-		ATL::CComBSTR title, path;
+		ATL::CComBSTR title;
+		ATL::CComBSTR path;
 		HRESULT hr = doc->GetTitle(&title);
 		if (FAILED(hr))
 			return ComError("IModelDoc2::GetTitle", hr);
@@ -100,7 +101,7 @@ namespace
 		hr = swApp->NewDocument(templatePath, 0, 0.0, 0.0, &created);
 		if (FAILED(hr))
 			return ComError("ISldWorks::NewDocument", hr);
-		ATL::CComQIPtr<IModelDoc2> doc(created.p);
+		const ATL::CComQIPtr<IModelDoc2> doc(created.p);
 		if (!doc)
 			return grpc::Status(grpc::StatusCode::INTERNAL,
 				"SolidWorks couldn't create a " + kind + " from the default template " + ToUtf8(templatePath));
@@ -123,8 +124,8 @@ namespace
 		ATL::CComVariant all;
 		if (SUCCEEDED(swApp->GetDocuments(&all)))
 			for (const auto& disp : comvariant::ToDispatches(all))
-				if (ATL::CComQIPtr<IModelDoc2> doc(disp.p); doc)
-					documents.push_back(ATL::CComPtr<IModelDoc2>(doc));
+				if (const ATL::CComQIPtr<IModelDoc2> doc(disp.p); doc)
+					documents.emplace_back(doc);
 		return documents;
 	}
 
@@ -151,7 +152,8 @@ namespace
 		{
 			if (!HasWindow(doc))
 				continue;
-			ATL::CComBSTR title, path;
+			ATL::CComBSTR title;
+			ATL::CComBSTR path;
 			doc->GetTitle(&title);
 			doc->GetPathName(&path);
 			const std::wstring file = path.Length() > 0 ? std::filesystem::path(path.m_str).filename().wstring() : L"";
@@ -253,7 +255,8 @@ namespace
 	// The files a loaded document uses directly, from memory.
 	grpc::Status LoadedReferences(IModelDoc2* doc, sld_mcp::v1::FileUses* out)
 	{
-		ATL::CComVariant found, saved;
+		ATL::CComVariant found;
+		ATL::CComVariant saved;
 		HRESULT hr = doc->GetDependencies2(VARIANT_FALSE, VARIANT_TRUE, VARIANT_FALSE, &found);
 		if (FAILED(hr))
 			return ComError("IModelDoc2::GetDependencies2", hr);
@@ -271,10 +274,13 @@ namespace
 	// This SolidWorks process: its id and start time (process ids get reused).
 	std::string ProcessSession()
 	{
-		FILETIME created{}, exited{}, kernel{}, user{};
+		FILETIME created{};
+		FILETIME exited{};
+		FILETIME kernel{};
+		FILETIME user{};
 		GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user);
 		char text[48];
-		std::snprintf(text, sizeof(text), "%lu-%08lx%08lx", GetCurrentProcessId(),
+		(void)std::snprintf(text, sizeof(text), "%lu-%08lx%08lx", GetCurrentProcessId(),
 			created.dwHighDateTime, created.dwLowDateTime);
 		return text;
 	}
@@ -285,12 +291,12 @@ grpc::Status SolidWorksService::GetActiveDocument(grpc::ServerContext* context,
 	sld_mcp::v1::GetActiveDocumentResponse* response)
 {
 	return m_executor.Execute(context, "GetActiveDocument", ExecutionPolicy::Cancellable,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		static const std::string session = ProcessSession();
 		response->set_session(session);
 
 		ATL::CComPtr<IModelDoc2> doc;
-		HRESULT hr = swApp->get_IActiveDoc2(&doc);
+		const HRESULT hr = swApp->get_IActiveDoc2(&doc);
 		if (FAILED(hr))
 			return ComError("ISldWorks::IActiveDoc2", hr);
 		if (!doc)
@@ -305,7 +311,7 @@ grpc::Status SolidWorksService::NewPart(grpc::ServerContext* context,
 	sld_mcp::v1::NewPartResponse* response)
 {
 	return m_executor.Execute(context, "NewPart", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		return NewFromDefaultTemplate(swApp, swDefaultTemplatePart, "part", request->units(), response->mutable_document());
 	});
 }
@@ -315,7 +321,7 @@ grpc::Status SolidWorksService::NewAssembly(grpc::ServerContext* context,
 	sld_mcp::v1::NewAssemblyResponse* response)
 {
 	return m_executor.Execute(context, "NewAssembly", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		return NewFromDefaultTemplate(swApp, swDefaultTemplateAssembly, "assembly", request->units(), response->mutable_document());
 	});
 }
@@ -325,12 +331,12 @@ grpc::Status SolidWorksService::NewDrawing(grpc::ServerContext* context,
 	sld_mcp::v1::NewDrawingResponse* response)
 {
 	return m_executor.Execute(context, "NewDrawing", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		std::wstring templatePath;
 		if (request->template_().empty())
 		{
 			ATL::CComBSTR defaultTemplate;
-			HRESULT hr = swApp->GetUserPreferenceStringValue(swDefaultTemplateDrawing, &defaultTemplate);
+			const HRESULT hr = swApp->GetUserPreferenceStringValue(swDefaultTemplateDrawing, &defaultTemplate);
 			if (FAILED(hr))
 				return ComError("ISldWorks::GetUserPreferenceStringValue", hr);
 			if (defaultTemplate.Length() == 0)
@@ -355,10 +361,10 @@ grpc::Status SolidWorksService::NewDrawing(grpc::ServerContext* context,
 		const long paperSize = request->has_paper_size() ? request->paper_size()
 			: request->has_fallback_paper_size() ? request->fallback_paper_size() : swDwgPaperA3size;
 		ATL::CComPtr<IDispatch> created;
-		HRESULT hr = swApp->NewDocument(ATL::CComBSTR(templatePath.c_str()), paperSize, request->width(), request->height(), &created);
+		const HRESULT hr = swApp->NewDocument(ATL::CComBSTR(templatePath.c_str()), paperSize, request->width(), request->height(), &created);
 		if (FAILED(hr))
 			return ComError("ISldWorks::NewDocument", hr);
-		ATL::CComQIPtr<IModelDoc2> doc(created.p);
+		const ATL::CComQIPtr<IModelDoc2> doc(created.p);
 		if (!doc)
 			return grpc::Status(grpc::StatusCode::INTERNAL,
 				"SolidWorks couldn't create a drawing from the template " + ToUtf8(ATL::CComBSTR(templatePath.c_str())));
@@ -371,7 +377,7 @@ grpc::Status SolidWorksService::NewDrawing(grpc::ServerContext* context,
 			return status;
 		};
 
-		ATL::CComQIPtr<IDrawingDoc> drawing(doc.p);
+		const ATL::CComQIPtr<IDrawingDoc> drawing(doc.p);
 		if (!drawing)
 			return fail(grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 				ToUtf8(ATL::CComBSTR(templatePath.c_str())) + " isn't a drawing template"));
@@ -387,16 +393,16 @@ grpc::Status SolidWorksService::NewDrawing(grpc::ServerContext* context,
 			change.height = request->height();
 		}
 		SheetSetup setup;
-		if (grpc::Status status = ChangeActiveSheet(drawing, change, setup); !status.ok())
+		if (const grpc::Status status = ChangeActiveSheet(drawing, change, setup); !status.ok())
 			return fail(status);
-		if (!(setup.width > 0.0 && setup.height > 0.0))
+		if (!std::isfinite(setup.width) || !std::isfinite(setup.height) || setup.width <= 0.0 || setup.height <= 0.0)
 			return fail(grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
 				"the sheet came out without a size -- give a paper size"));
 		ATL::CComPtr<ISheet> sheet;
-		if (grpc::Status status = ActiveSheet(drawing, sheet); !status.ok())
+		if (const grpc::Status status = ActiveSheet(drawing, sheet); !status.ok())
 			return fail(status);
 
-		if (grpc::Status status = ApplyUnits(doc, request->units()); !status.ok())
+		if (const grpc::Status status = ApplyUnits(doc, request->units()); !status.ok())
 			return fail(status);
 
 		sld_mcp::v1::SheetInfo* info = response->mutable_sheet();
@@ -410,7 +416,7 @@ grpc::Status SolidWorksService::NewDrawing(grpc::ServerContext* context,
 			response->set_sheet_format_path(ToUtf8(setup.format));
 		response->set_template_(ToUtf8(ATL::CComBSTR(templatePath.c_str())));
 
-		if (grpc::Status status = DescribeDocument(doc, response->mutable_document()); !status.ok())
+		if (const grpc::Status status = DescribeDocument(doc, response->mutable_document()); !status.ok())
 			return fail(status);
 		return grpc::Status::OK;
 	});
@@ -421,9 +427,9 @@ grpc::Status SolidWorksService::SetDocumentUnits(grpc::ServerContext* context,
 	sld_mcp::v1::SetDocumentUnitsResponse* response)
 {
 	return m_executor.Execute(context, "SetDocumentUnits", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
-		HRESULT hr = swApp->get_IActiveDoc2(&doc);
+		const HRESULT hr = swApp->get_IActiveDoc2(&doc);
 		if (FAILED(hr))
 			return ComError("ISldWorks::IActiveDoc2", hr);
 		if (!doc)
@@ -444,7 +450,7 @@ grpc::Status SolidWorksService::SaveDocument(grpc::ServerContext* context,
 	sld_mcp::v1::SaveDocumentResponse* response)
 {
 	return m_executor.Execute(context, "SaveDocument", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		HRESULT hr = S_OK;
 		if (!request->document().empty())
@@ -480,7 +486,7 @@ grpc::Status SolidWorksService::SaveDocument(grpc::ServerContext* context,
 			if (SUCCEEDED(swApp->GetOpenDocumentByName(target, &open)) && open && !SameObject(open, doc))
 			{
 				ATL::CComBSTR openTitle;
-				if (ATL::CComQIPtr<IModelDoc2> openDoc(open.p); openDoc)
+				if (const ATL::CComQIPtr<IModelDoc2> openDoc(open.p); openDoc)
 					openDoc->GetTitle(&openTitle);
 				return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, request->path() +
 					" is open in SolidWorks as another document (" + ToUtf8(openTitle) + ") -- close it or pick another path");
@@ -493,7 +499,7 @@ grpc::Status SolidWorksService::SaveDocument(grpc::ServerContext* context,
 		PreferenceToggles prefs(swApp);
 		if (!inPlace && request->has_pdf())
 		{
-			ATL::CComQIPtr<IDrawingDoc> drawing(doc.p);
+			const ATL::CComQIPtr<IDrawingDoc> drawing(doc.p);
 			if (!drawing)
 				return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "only a drawing has sheets to export to PDF");
 			const std::vector<DrawingSheet> sheets = DrawingSheets(drawing);
@@ -515,7 +521,7 @@ grpc::Status SolidWorksService::SaveDocument(grpc::ServerContext* context,
 				}
 
 			hr = swApp->GetExportFileData(swExportPdfData, &exportData);
-			ATL::CComQIPtr<IExportPdfData> pdf(exportData.p);
+			const ATL::CComQIPtr<IExportPdfData> pdf(exportData.p);
 			if (FAILED(hr) || !pdf)
 				return ComError("ISldWorks::GetExportFileData(swExportPdfData)", FAILED(hr) ? hr : E_NOINTERFACE);
 			// Every sheet by name too: SetSheets returns false for
@@ -538,7 +544,7 @@ grpc::Status SolidWorksService::SaveDocument(grpc::ServerContext* context,
 		// a file of one's name there is refused rather than overwritten.
 		std::optional<WorkingDirectory> partsFolder;
 		if (!inPlace && !request->copy())
-			if (ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p); assembly)
+			if (const ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p); assembly)
 			{
 				const std::filesystem::path folder = std::filesystem::path(target.m_str).parent_path();
 				std::string clash;
@@ -564,7 +570,8 @@ grpc::Status SolidWorksService::SaveDocument(grpc::ServerContext* context,
 		// rebuild errors is saved but reported as failed (diagnosing.md).
 		const std::filesystem::path file(target.m_str);
 		const auto started = std::filesystem::file_time_type::clock::now();
-		long errors = 0, warnings = 0;
+		long errors = 0;
+		long warnings = 0;
 		VARIANT_BOOL ok = VARIANT_FALSE;
 		if (inPlace)
 			hr = doc->Save3(swSaveAsOptions_Silent | swSaveAsOptions_SaveReferenced, &errors, &warnings, &ok);
@@ -609,9 +616,10 @@ grpc::Status SolidWorksService::OpenDocument(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "give the file to open");
 
 	return m_executor.Execute(context, "OpenDocument", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		const ATL::CComBSTR path = FromUtf8(request->path());
-		long errors = 0, warnings = 0;
+		long errors = 0;
+		long warnings = 0;
 		ATL::CComPtr<IModelDoc2> doc;
 		HRESULT hr = S_OK;
 		if (request->import())
@@ -622,7 +630,8 @@ grpc::Status SolidWorksService::OpenDocument(grpc::ServerContext* context,
 			const std::filesystem::path file(path.m_str);
 			for (const auto& open : LoadedDocuments(swApp))
 			{
-				ATL::CComBSTR title, openPath;
+				ATL::CComBSTR title;
+				ATL::CComBSTR openPath;
 				open->GetTitle(&title);
 				open->GetPathName(&openPath);
 				const std::wstring name = title.Length() > 0 ? title.m_str : L"";
@@ -641,7 +650,7 @@ grpc::Status SolidWorksService::OpenDocument(grpc::ServerContext* context,
 			// fixed then: the import's own folder rather than wherever that was
 			// left (an earlier session's folder, seen 2026-11-03).
 			{
-				WorkingDirectory folder(swApp, file.parent_path());
+				const WorkingDirectory folder(swApp, file.parent_path());
 				PreferenceToggles prefs(swApp);
 				prefs.Set(swMultiCAD_Enable3DInterconnect, false);
 				hr = swApp->LoadFile4(path, ATL::CComBSTR(L"r"), nullptr, &errors, &doc);
@@ -652,7 +661,7 @@ grpc::Status SolidWorksService::OpenDocument(grpc::ServerContext* context,
 			// A part named after a file that's already there (the user's own
 			// part, or an earlier import saved) would be saved over it: as far as
 			// SolidWorks knows, it is that file.
-			if (ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p); assembly)
+			if (const ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p); assembly)
 			{
 				std::string existing;
 				for (const auto& part : ComponentFiles(assembly))
@@ -718,7 +727,7 @@ grpc::Status SolidWorksService::CloseDocument(grpc::ServerContext* context,
 	sld_mcp::v1::CloseDocumentResponse* response)
 {
 	return m_executor.Execute(context, "CloseDocument", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> active;
 		HRESULT hr = swApp->get_IActiveDoc2(&active);
 		if (FAILED(hr))
@@ -793,7 +802,7 @@ grpc::Status SolidWorksService::FileReferences(grpc::ServerContext* context,
 			}
 			else
 			{
-				HRESULT hr = swApp->get_IActiveDoc2(&doc);
+				const HRESULT hr = swApp->get_IActiveDoc2(&doc);
 				if (FAILED(hr))
 					return ComError("ISldWorks::IActiveDoc2", hr);
 				if (!doc)
@@ -822,7 +831,8 @@ grpc::Status SolidWorksService::FileReferences(grpc::ServerContext* context,
 					return status;
 				continue;
 			}
-			ATL::CComVariant found, saved;
+			ATL::CComVariant found;
+			ATL::CComVariant saved;
 			HRESULT hr = swApp->GetDocumentDependencies2(path, VARIANT_FALSE, VARIANT_TRUE, VARIANT_FALSE, &found);
 			if (FAILED(hr))
 				return ComError("ISldWorks::GetDocumentDependencies2", hr);

@@ -32,13 +32,15 @@ namespace comvariant
 		template <typename T, typename F>
 		void WithData(SAFEARRAY* sa, F&& f)
 		{
-			LONG lo = 0, hi = -1;
+			LONG lo = 0;
+			LONG hi = -1;
 			if (FAILED(SafeArrayGetLBound(sa, 1, &lo)) || FAILED(SafeArrayGetUBound(sa, 1, &hi)) || hi < lo)
 				return;
 			void* data = nullptr;
 			if (FAILED(SafeArrayAccessData(sa, &data)))
 				return;
-			f(static_cast<const T*>(data), static_cast<size_t>(hi - lo + 1));
+			const LONG count = hi - lo + 1;
+			std::forward<F>(f)(static_cast<const T*>(data), static_cast<size_t>(count));
 			SafeArrayUnaccessData(sa);
 		}
 	}
@@ -72,6 +74,8 @@ namespace comvariant
 					VariantClear(&d);
 				}
 			});
+			break;
+		default:
 			break;
 		}
 		return out;
@@ -122,6 +126,8 @@ namespace comvariant
 					VariantClear(&d);
 				}
 			});
+			break;
+		default:
 			break;
 		}
 		return out;
@@ -174,6 +180,8 @@ namespace comvariant
 				}
 			});
 			break;
+		default:
+			break;
 		}
 		return out;
 	}
@@ -204,6 +212,8 @@ namespace comvariant
 				for (size_t i = 0; i < n; ++i)
 					out.emplace_back(p[i].vt == VT_BSTR ? p[i].bstrVal : nullptr);
 			});
+			break;
+		default:
 			break;
 		}
 		return out;
@@ -250,6 +260,8 @@ namespace comvariant
 					VariantClear(&b);
 				}
 			});
+			break;
+		default:
 			break;
 		}
 		return out;

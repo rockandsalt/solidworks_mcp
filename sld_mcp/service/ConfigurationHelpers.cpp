@@ -32,7 +32,7 @@ namespace sld_mcp::service
 			std::string parent;
 			ATL::CComPtr<IDispatch> disp;
 			if (SUCCEEDED(doc->GetConfigurationByName(FromUtf8(name), &disp)) && disp)
-				if (ATL::CComQIPtr<IConfiguration> config(disp.p); config)
+				if (const ATL::CComQIPtr<IConfiguration> config(disp.p); config)
 				{
 					ATL::CComPtr<IConfiguration> parentConfig;
 					ATL::CComBSTR parentName;
@@ -45,7 +45,7 @@ namespace sld_mcp::service
 		ATL::CComPtr<IDispatch> activeDisp;
 		ATL::CComBSTR activeName;
 		if (SUCCEEDED(doc->GetActiveConfiguration(&activeDisp)) && activeDisp)
-			if (ATL::CComQIPtr<IConfiguration> active(activeDisp.p); active && SUCCEEDED(active->get_Name(&activeName)))
+			if (const ATL::CComQIPtr<IConfiguration> active(activeDisp.p); active && SUCCEEDED(active->get_Name(&activeName)))
 				out.active = ToUtf8(activeName);
 		return out;
 	}
@@ -89,6 +89,7 @@ namespace sld_mcp::service
 	ATL::CComVariant ToBstrArray(const std::vector<std::string>& names)
 	{
 		std::vector<ATL::CComBSTR> bstrs;
+		bstrs.reserve(names.size());
 		for (const std::string& n : names)
 			bstrs.push_back(FromUtf8(n));
 		return comvariant::FromBstrs(bstrs);

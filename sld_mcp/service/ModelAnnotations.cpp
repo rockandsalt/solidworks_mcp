@@ -51,10 +51,10 @@ namespace
 		ATL::CComVariant boxVar;
 		if (docType == swDocPART)
 		{
-			if (ATL::CComQIPtr<IPartDoc> part(doc); !part || FAILED(part->GetPartBox(VARIANT_TRUE, &boxVar)))
+			if (const ATL::CComQIPtr<IPartDoc> part(doc); !part || FAILED(part->GetPartBox(VARIANT_TRUE, &boxVar)))
 				return std::nullopt;
 		}
-		else if (ATL::CComQIPtr<IAssemblyDoc> assembly(doc); !assembly || FAILED(assembly->GetBox(0, &boxVar)))
+		else if (const ATL::CComQIPtr<IAssemblyDoc> assembly(doc); !assembly || FAILED(assembly->GetBox(0, &boxVar)))
 			return std::nullopt;
 		const std::vector<double> b = comvariant::ToDoubles(boxVar);
 		if (b.size() < 6)
@@ -70,7 +70,7 @@ namespace
 		const std::optional<Eigen::Vector3d>& center)
 	{
 		if (docType == swDocPART)
-			if (ATL::CComQIPtr<IFace2> face(entity); face)
+			if (const ATL::CComQIPtr<IFace2> face(entity); face)
 			{
 				ATL::CComPtr<ISurface> surface;
 				VARIANT_BOOL plane = VARIANT_FALSE;
@@ -141,7 +141,7 @@ grpc::Status SolidWorksService::AddModelAnnotation(grpc::ServerContext* context,
 		return status;
 
 	return m_executor.Execute(context, "AddModelAnnotation", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		long docType = swDocNONE;
 		if (grpc::Status status = GetActiveModel(swApp, doc, docType); !status.ok())
@@ -186,7 +186,7 @@ grpc::Status SolidWorksService::AddModelAnnotation(grpc::ServerContext* context,
 				data->put_Z(request->arrow_at().z());
 			}
 			VARIANT_BOOL selected = VARIANT_FALSE;
-			ATL::CComQIPtr<IEntity> selectable(entity.p);
+			const ATL::CComQIPtr<IEntity> selectable(entity.p);
 			if (!selectable || FAILED(selectable->Select4(VARIANT_FALSE, data, &selected)) || !selected)
 				return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "SolidWorks wouldn't select the face / edge");
 		}

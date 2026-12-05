@@ -10,11 +10,11 @@ namespace sld_mcp::service
 {
 	ATL::CComPtr<IComponent2> ComponentOf(IUnknown* obj)
 	{
-		ATL::CComQIPtr<IEntity> entity(obj);
+		const ATL::CComQIPtr<IEntity> entity(obj);
 		ATL::CComPtr<IDispatch> disp;
 		if (!entity || FAILED(entity->GetComponent(&disp)) || !disp)
 			return {};
-		ATL::CComQIPtr<IComponent2> component(disp.p);
+		const ATL::CComQIPtr<IComponent2> component(disp.p);
 		return ATL::CComPtr<IComponent2>(component);
 	}
 
@@ -50,8 +50,8 @@ namespace sld_mcp::service
 		{
 			if (control)
 				control->Checkpoint();
-			if (ATL::CComQIPtr<IComponent2> component(disp.p); component)
-				out.push_back(ATL::CComPtr<IComponent2>(component));
+			if (const ATL::CComQIPtr<IComponent2> component(disp.p); component)
+				out.emplace_back(component);
 		}
 		return out;
 	}
@@ -97,19 +97,20 @@ namespace sld_mcp::service
 	std::vector<ATL::CComPtr<IBody2>> ComponentBodies(IComponent2* component, RequestControl* control)
 	{
 		std::vector<ATL::CComPtr<IBody2>> out;
-		for (long type : { static_cast<long>(swSolidBody), static_cast<long>(swSheetBody) })
+		for (const long type : { static_cast<long>(swSolidBody), static_cast<long>(swSheetBody) })
 		{
 			if (control)
 				control->Checkpoint();
-			ATL::CComVariant info, bodies;
+			ATL::CComVariant info;
+			ATL::CComVariant bodies;
 			if (FAILED(component->GetBodies3(type, &info, &bodies)))
 				continue;
 			for (const auto& disp : comvariant::ToDispatches(bodies))
 			{
 				if (control)
 					control->Checkpoint();
-				if (ATL::CComQIPtr<IBody2> body(disp.p); body)
-					out.push_back(ATL::CComPtr<IBody2>(body));
+				if (const ATL::CComQIPtr<IBody2> body(disp.p); body)
+					out.emplace_back(body);
 			}
 		}
 		return out;
@@ -236,7 +237,7 @@ namespace sld_mcp::service
 		ATL::CComPtr<IDispatch> disp;
 		if (FAILED(component->GetModelDoc2(&disp)) || !disp)
 			return {};
-		ATL::CComQIPtr<IModelDoc2> model(disp.p);
+		const ATL::CComQIPtr<IModelDoc2> model(disp.p);
 		return ATL::CComPtr<IModelDoc2>(model);
 	}
 
@@ -258,7 +259,7 @@ namespace sld_mcp::service
 		if (SUCCEEDED(component->IsMirrored(&flag)))
 			info->set_mirrored(flag != VARIANT_FALSE);
 
-		if (ATL::CComPtr<IModelDoc2> model = ComponentModel(component))
+		if (const ATL::CComPtr<IModelDoc2> model = ComponentModel(component))
 		{
 			ATL::CComPtr<IModelDocExtension> ext;
 			long toolbox = 0;
@@ -268,7 +269,13 @@ namespace sld_mcp::service
 		else
 			info->set_model_not_loaded(true);
 
-		ATL::CComVariant models, components, features, dataTypes, statuses, entities, featComps;
+		ATL::CComVariant models;
+		ATL::CComVariant components;
+		ATL::CComVariant features;
+		ATL::CComVariant dataTypes;
+		ATL::CComVariant statuses;
+		ATL::CComVariant entities;
+		ATL::CComVariant featComps;
 		long configOption = 0;
 		ATL::CComBSTR configName;
 		if (FAILED(component->ListExternalFileReferences2(&models, &components, &features, &dataTypes, &statuses,
@@ -299,7 +306,7 @@ namespace sld_mcp::service
 	void ReadComponentProperties(IComponent2* component, const std::vector<std::string>& names,
 		sld_mcp::v1::ComponentInfo* info)
 	{
-		ATL::CComPtr<IModelDoc2> model = ComponentModel(component);
+		const ATL::CComPtr<IModelDoc2> model = ComponentModel(component);
 		ATL::CComPtr<IModelDocExtension> ext;
 		if (!model || FAILED(model->get_Extension(&ext)) || !ext)
 		{
@@ -308,7 +315,8 @@ namespace sld_mcp::service
 		}
 		ATL::CComBSTR configuration;
 		component->get_ReferencedConfiguration(&configuration);
-		ATL::CComPtr<ICustomPropertyManager> fileProperties, configProperties;
+		ATL::CComPtr<ICustomPropertyManager> fileProperties;
+		ATL::CComPtr<ICustomPropertyManager> configProperties;
 		ext->get_CustomPropertyManager(ATL::CComBSTR(L""), &fileProperties);
 		if (configuration.Length() > 0)
 			ext->get_CustomPropertyManager(configuration, &configProperties);
@@ -562,7 +570,9 @@ namespace sld_mcp::service
 		if (type != swMateDISTANCE && type != swMateANGLE)
 			return false;
 		ATL::CComPtr<IDispatch> definition;
-		ATL::CComVariant advanced, low, high;
+		ATL::CComVariant advanced;
+		ATL::CComVariant low;
+		ATL::CComVariant high;
 		if (FAILED(feature->GetDefinition(&definition)) || !definition ||
 			!InvokeByName(definition, L"IsAdvancedMate", advanced) || FAILED(advanced.ChangeType(VT_BOOL)) ||
 			advanced.boolVal == VARIANT_FALSE)
@@ -584,9 +594,9 @@ namespace sld_mcp::service
 	{
 		char text[64];
 		if (type == swMateANGLE)
-			std::snprintf(text, sizeof(text), "%g deg", Degrees(value));
+			(void)std::snprintf(text, sizeof(text), "%g deg", Degrees(value));
 		else
-			std::snprintf(text, sizeof(text), "%g mm", value * 1000.0);
+			(void)std::snprintf(text, sizeof(text), "%g mm", value * 1000.0);
 		return text;
 	}
 
@@ -632,13 +642,14 @@ namespace sld_mcp::service
 		ATL::CComPtr<IDispatch> specific;
 		if (SUCCEEDED(feature->GetSpecificFeature2(&specific)) && specific)
 		{
-			if (ATL::CComQIPtr<IMate2> mate(specific.p); mate)
+			if (const ATL::CComQIPtr<IMate2> mate(specific.p); mate)
 			{
 				long value = 0;
 				if (SUCCEEDED(mate->get_Type(&value)))
 				{
 					info->set_type(ToMateType(value));
-					double minimum = 0.0, maximum = 0.0;
+					double minimum = 0.0;
+					double maximum = 0.0;
 					if (MateLimitsOf(feature, value, minimum, maximum))
 					{
 						info->mutable_limits()->set_min(minimum);
@@ -755,7 +766,7 @@ namespace sld_mcp::service
 			return status;
 		const bool lock = mateType == swMateLOCK;
 
-		if (ATL::CComQIPtr<IComponent2> component(ref.obj.p); component)
+		if (const ATL::CComQIPtr<IComponent2> component(ref.obj.p); component)
 		{
 			if (!lock)
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
@@ -776,7 +787,7 @@ namespace sld_mcp::service
 			ref.what = "edge";
 		else if (ATL::CComQIPtr<IVertex>(ref.obj.p))
 			ref.what = "vertex";
-		else if (ATL::CComQIPtr<IFeature> feature(ref.obj.p); feature)
+		else if (const ATL::CComQIPtr<IFeature> feature(ref.obj.p); feature)
 		{
 			ATL::CComBSTR typeName;
 			feature->GetTypeName2(&typeName);
@@ -795,7 +806,7 @@ namespace sld_mcp::service
 
 		if (ref.isFeature)
 		{
-			ATL::CComQIPtr<IFeature> feature(ref.obj.p);
+			const ATL::CComQIPtr<IFeature> feature(ref.obj.p);
 			ref.component = ComponentOfFeature(assembly, feature, ids);
 		}
 		else
@@ -816,10 +827,10 @@ namespace sld_mcp::service
 			return SUCCEEDED(ref.component->Select4(VARIANT_TRUE, data, VARIANT_FALSE, &selected)) && selected;
 		if (ref.isFeature)
 		{
-			ATL::CComQIPtr<IFeature> feature(ref.obj.p);
+			const ATL::CComQIPtr<IFeature> feature(ref.obj.p);
 			return feature && SUCCEEDED(feature->Select2(VARIANT_TRUE, 1, &selected)) && selected;
 		}
-		ATL::CComQIPtr<IEntity> entity(ref.obj.p);
+		const ATL::CComQIPtr<IEntity> entity(ref.obj.p);
 		return entity && SUCCEEDED(entity->Select4(VARIANT_TRUE, data, &selected)) && selected;
 	}
 
@@ -839,7 +850,7 @@ namespace sld_mcp::service
 			return "axis";
 		if (ATL::CComQIPtr<IRefPoint>(reference))
 			return "point";
-		if (ATL::CComQIPtr<IFeature> feature(reference); feature)
+		if (const ATL::CComQIPtr<IFeature> feature(reference); feature)
 		{
 			const std::string type = FeatureTypeName(feature);
 			if (type == "RefPlane")
@@ -860,7 +871,7 @@ namespace sld_mcp::service
 		ATL::CComPtr<IDispatch> specific;
 		if (FAILED(feature->GetSpecificFeature2(&specific)) || !specific)
 			return false;
-		ATL::CComQIPtr<IMate2> mate(specific.p);
+		const ATL::CComQIPtr<IMate2> mate(specific.p);
 		long count = 0;
 		if (!mate || FAILED(mate->GetMateEntityCount(&count)))
 			return false;
@@ -1018,12 +1029,12 @@ namespace sld_mcp::service
 	{
 		truncated = false;
 		ATL::CComVariant interferences;
-		HRESULT hr = m_mgr->GetInterferences(&interferences);
+		const HRESULT hr = m_mgr->GetInterferences(&interferences);
 		if (FAILED(hr))
 			return ComError("IInterferenceDetectionMgr::GetInterferences", hr);
 		for (const auto& disp : comvariant::ToDispatches(interferences))
 		{
-			ATL::CComQIPtr<IInterference> interference(disp.p);
+			const ATL::CComQIPtr<IInterference> interference(disp.p);
 			if (!interference)
 				continue;
 			if (out->size() >= limit)
@@ -1035,7 +1046,7 @@ namespace sld_mcp::service
 			ATL::CComVariant list;
 			if (SUCCEEDED(interference->get_Components(&list)))
 				for (const auto& c : comvariant::ToDispatches(list))
-					if (ATL::CComQIPtr<IComponent2> component(c.p); component)
+					if (const ATL::CComQIPtr<IComponent2> component(c.p); component)
 					{
 						item->add_component_persist_ids(components ? components->Add(component) : ids.Get(component));
 						item->add_component_names(ComponentName(component));
@@ -1054,7 +1065,7 @@ namespace sld_mcp::service
 				item->set_ignored(flag != VARIANT_FALSE);
 			ATL::CComPtr<IDispatch> bodyDisp;
 			if (SUCCEEDED(interference->GetInterferenceBody(&bodyDisp)) && bodyDisp)
-				if (ATL::CComQIPtr<IBody2> body(bodyDisp.p); body)
+				if (const ATL::CComQIPtr<IBody2> body(bodyDisp.p); body)
 				{
 					ATL::CComVariant box;
 					if (SUCCEEDED(body->GetBodyBox(&box)))
@@ -1068,7 +1079,7 @@ namespace sld_mcp::service
 	grpc::Status StartCollisionChecks(IAssemblyDoc* assembly, std::unique_ptr<InterferenceSession>& out)
 	{
 		ATL::CComPtr<IInterferenceDetectionMgr> mgr;
-		HRESULT hr = assembly->get_InterferenceDetectionManager(&mgr);
+		const HRESULT hr = assembly->get_InterferenceDetectionManager(&mgr);
 		if (FAILED(hr))
 			return ComError("IAssemblyDoc::InterferenceDetectionManager", hr);
 		if (!mgr)
@@ -1082,6 +1093,7 @@ namespace sld_mcp::service
 	std::string InterferenceKey(const sld_mcp::v1::Interference& interference)
 	{
 		std::vector<std::string> parts;
+		parts.reserve(interference.component_persist_ids_size());
 		for (int i = 0; i < interference.component_persist_ids_size(); ++i)
 			parts.push_back(interference.component_persist_ids(i).empty() && i < interference.component_names_size()
 				? "name:" + interference.component_names(i)
@@ -1096,9 +1108,7 @@ namespace sld_mcp::service
 	bool HasNewInterference(const std::set<std::string>& before,
 		const google::protobuf::RepeatedPtrField<sld_mcp::v1::Interference>& now)
 	{
-		for (const auto& interference : now)
-			if (!before.count(InterferenceKey(interference)))
-				return true;
-		return false;
+		return std::any_of(now.begin(), now.end(),
+			[&](const auto& interference) { return !before.count(InterferenceKey(interference)); });
 	}
 }

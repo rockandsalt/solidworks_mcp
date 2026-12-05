@@ -48,7 +48,7 @@ namespace
 			ATL::CComPtr<IDispatch> entity;
 			if (grpc::Status status = ResolvePersistId(ext, id, entity); !status.ok())
 				return status;
-			ATL::CComQIPtr<IFace2> face(entity.p);
+			const ATL::CComQIPtr<IFace2> face(entity.p);
 			if (!face)
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 					"DimXpert dimensions go on faces (a hole's cylinder, a plane, ...), not edges or other entities");
@@ -70,7 +70,7 @@ namespace
 			if (FAILED(selections->CreateSelectData(&data)) || !data)
 				return false;
 			data->put_Mark(i < marks.size() ? marks[i] : 0);
-			ATL::CComQIPtr<IEntity> entity(faces[i].p);
+			const ATL::CComQIPtr<IEntity> entity(faces[i].p);
 			VARIANT_BOOL selected = VARIANT_FALSE;
 			if (!entity || FAILED(entity->Select4(i > 0 ? VARIANT_TRUE : VARIANT_FALSE, data, &selected)) || !selected)
 				return false;
@@ -83,7 +83,7 @@ namespace
 	// DimXpert's own spot is the origin (seen 2026-11-12), inside the part.
 	std::optional<Eigen::Vector3d> DefaultTextSpot(IModelDoc2* doc, const std::vector<ATL::CComQIPtr<IFace2>>& faces)
 	{
-		ATL::CComQIPtr<IPartDoc> part(doc);
+		const ATL::CComQIPtr<IPartDoc> part(doc);
 		ATL::CComVariant boxVar;
 		if (!part || FAILED(part->GetPartBox(VARIANT_TRUE, &boxVar)))
 			return std::nullopt;
@@ -130,7 +130,7 @@ namespace
 			ATL::CComVariant shown;
 			if (!InvokeByName(dimXpert, L"GetDisplayEntity", shown) || shown.vt != VT_DISPATCH)
 				continue;
-			ATL::CComQIPtr<IAnnotation> annotation(shown.pdispVal);
+			const ATL::CComQIPtr<IAnnotation> annotation(shown.pdispVal);
 			if (!annotation)
 				continue;
 			sld_mcp::v1::AnnotationInfo* info = out->Add();
@@ -169,7 +169,7 @@ grpc::Status SolidWorksService::AddPmiDimension(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "the text position must be finite");
 
 	return m_executor.Execute(context, "AddPmiDimension", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -180,7 +180,7 @@ grpc::Status SolidWorksService::AddPmiDimension(grpc::ServerContext* context,
 		if (grpc::Status status = ResolveFaces(ext, { request->faces().begin(), request->faces().end() }, faces);
 			!status.ok())
 			return status;
-		ATL::CComPtr<IDispatch> dimXpert = DimXpertPartOf(doc, ext, true);
+		const ATL::CComPtr<IDispatch> dimXpert = DimXpertPartOf(doc, ext, true);
 		if (!dimXpert)
 			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "SolidWorks gives no DimXpert for this part");
 		const std::set<std::string> before = DimXpertNames(dimXpert);
@@ -227,7 +227,7 @@ grpc::Status SolidWorksService::AutoDimensionScheme(grpc::ServerContext* context
 {
 	if (request->primary_datum().empty())
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "the scheme needs a primary datum face");
-	if (request->tertiary_datum().size() && request->secondary_datum().empty())
+	if (!request->tertiary_datum().empty() && request->secondary_datum().empty())
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "a tertiary datum needs a secondary one");
 	if (request->part_type() < 0 || request->part_type() > 1 || request->tolerance_type() < 0 ||
 		request->tolerance_type() > 1 || request->pattern_type() < 0 || request->pattern_type() > 1 ||
@@ -235,7 +235,7 @@ grpc::Status SolidWorksService::AutoDimensionScheme(grpc::ServerContext* context
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "unsupported scheme option");
 
 	return m_executor.Execute(context, "AutoDimensionScheme", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -254,7 +254,7 @@ grpc::Status SolidWorksService::AutoDimensionScheme(grpc::ServerContext* context
 			for (size_t j = 0; j < i; ++j)
 				if (SameObject(faces[i], faces[j]))
 					return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "each datum needs a face of its own");
-		ATL::CComPtr<IDispatch> dimXpert = DimXpertPartOf(doc, ext, true);
+		const ATL::CComPtr<IDispatch> dimXpert = DimXpertPartOf(doc, ext, true);
 		if (!dimXpert)
 			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "SolidWorks gives no DimXpert for this part");
 		const std::set<std::string> before = DimXpertNames(dimXpert);

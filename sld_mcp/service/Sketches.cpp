@@ -37,19 +37,24 @@ namespace
 		for (const Side side : { Side{ cx, cy + halfHeight, true }, Side{ cx + halfWidth, cy, false } })
 			for (const auto& disp : comvariant::ToDispatches(segments))
 			{
-				ATL::CComQIPtr<ISketchSegment> segment(disp.p);
-				ATL::CComQIPtr<ISketchLine> line(disp.p);
+				const ATL::CComQIPtr<ISketchSegment> segment(disp.p);
+				const ATL::CComQIPtr<ISketchLine> line(disp.p);
 				VARIANT_BOOL construction = VARIANT_TRUE;
 				if (!segment || !line || FAILED(segment->get_ConstructionGeometry(&construction)) || construction)
 					continue;
-				ATL::CComPtr<IDispatch> startDisp, endDisp;
+				ATL::CComPtr<IDispatch> startDisp;
+				ATL::CComPtr<IDispatch> endDisp;
 				line->GetStartPoint2(&startDisp);
 				line->GetEndPoint2(&endDisp);
-				ATL::CComQIPtr<ISketchPoint> start(startDisp.p), end(endDisp.p);
-				double sx = 0, sy = 0, ex = 0, ey = 0;
+				const ATL::CComQIPtr<ISketchPoint> start(startDisp.p);
+				const ATL::CComQIPtr<ISketchPoint> end(endDisp.p);
+				double sx = 0;
+				double sy = 0;
+				double ex = 0;
+				double ey = 0;
 				if (!start || !end || FAILED(start->get_X(&sx)) || FAILED(start->get_Y(&sy)) ||
 					FAILED(end->get_X(&ex)) || FAILED(end->get_Y(&ey)) ||
-					std::abs((sx + ex) / 2 - side.x) > 1e-6 || std::abs((sy + ey) / 2 - side.y) > 1e-6)
+					std::abs(((sx + ex) / 2) - side.x) > 1e-6 || std::abs(((sy + ey) / 2) - side.y) > 1e-6)
 					continue;
 				const double textSketch[3] = { side.x + (side.horizontal ? 0.0 : gap), side.y + (side.horizontal ? gap : 0.0), 0.0 };
 				double text[3];
@@ -58,7 +63,7 @@ namespace
 				doc->ClearSelection2(VARIANT_TRUE);
 				if (space.ToModel(textSketch, text) && SUCCEEDED(segment->Select4(VARIANT_FALSE, nullptr, &selected)) &&
 					selected && SUCCEEDED(doc->AddDimension2(text[0], text[1], text[2], &created)))
-					if (ATL::CComQIPtr<IDisplayDimension> display(created.p); display)
+					if (const ATL::CComQIPtr<IDisplayDimension> display(created.p); display)
 						DescribeDimension(display, response->add_dimensions());
 				doc->ClearSelection2(VARIANT_TRUE);
 				break;
@@ -90,7 +95,7 @@ namespace
 			const double r = entity.circle().radius();
 			if (!point(entity.circle().has_center(), entity.circle().center()))
 				return invalid("a circle needs a finite center");
-			if (!(std::isfinite(r) && r > kSketchTolerance))
+			if (!std::isfinite(r) || r <= kSketchTolerance)
 				return invalid("a circle's radius must be positive");
 			return grpc::Status::OK;
 		}
@@ -136,7 +141,7 @@ namespace
 				return invalid("a slot's center/through point must be finite");
 			if (slot.clockwise() && !slot.has_center())
 				return invalid("clockwise only applies to slots along an arc given by its center");
-			if (!(std::isfinite(slot.width()) && slot.width() > kSketchTolerance))
+			if (!std::isfinite(slot.width()) || slot.width() <= kSketchTolerance)
 				return invalid("a slot's width must be positive");
 			return grpc::Status::OK;
 		}
@@ -147,7 +152,7 @@ namespace
 				return invalid("a polygon needs a finite center");
 			if (polygon.sides() < kMinPolygonSides || polygon.sides() > kMaxPolygonSides)
 				return invalid("a polygon needs 3 to 40 sides");
-			if (!(std::isfinite(polygon.corner_radius()) && polygon.corner_radius() > kSketchTolerance))
+			if (!std::isfinite(polygon.corner_radius()) || polygon.corner_radius() <= kSketchTolerance)
 				return invalid("a polygon's radius must be positive");
 			if (!std::isfinite(polygon.angle()))
 				return invalid("a polygon's angle must be finite");
@@ -158,8 +163,8 @@ namespace
 			const auto& ellipse = entity.ellipse();
 			if (!point(ellipse.has_center(), ellipse.center()))
 				return invalid("an ellipse needs a finite center");
-			if (!(std::isfinite(ellipse.major_radius()) && std::isfinite(ellipse.minor_radius()) &&
-				ellipse.minor_radius() > kSketchTolerance && ellipse.major_radius() >= ellipse.minor_radius()))
+			if (!std::isfinite(ellipse.major_radius()) || !std::isfinite(ellipse.minor_radius()) ||
+				ellipse.minor_radius() <= kSketchTolerance || ellipse.major_radius() < ellipse.minor_radius())
 				return invalid("an ellipse needs a positive minor radius, not more than its major radius");
 			if (!std::isfinite(ellipse.angle()))
 				return invalid("an ellipse's angle must be finite");
@@ -216,9 +221,10 @@ namespace
 		const sld_mcp::v1::SketchSlot& slot)
 	{
 		auto invalid = [](const std::string& why) { return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, why); };
-		const grpc::Status mapFailed(grpc::StatusCode::INTERNAL,
+		grpc::Status mapFailed(grpc::StatusCode::INTERNAL,
 			"couldn't map a point into the sketch's coordinates");
-		double s[3], e[3];
+		double s[3];
+		double e[3];
 		if (!map(slot.start(), s) || !map(slot.end(), e))
 			return mapFailed;
 		if (Distance(s, e) < kSketchTolerance)
@@ -227,7 +233,9 @@ namespace
 		long direction = 1;
 		// What the three points are depends on the type: start, end, unused;
 		// center, start, end; or start, end, a point between them.
-		double p1[3] = {s[0], s[1], 0.0}, p2[3] = {e[0], e[1], 0.0}, p3[3] = {};
+		double p1[3] = {s[0], s[1], 0.0};
+		double p2[3] = {e[0], e[1], 0.0};
+		double p3[3] = {};
 		if (slot.has_center())
 		{
 			double c[3];
@@ -241,7 +249,7 @@ namespace
 				return invalid("a slot along an arc must be narrower than twice the arc's radius");
 			// As for arcs: the radius comes from the start.
 			for (int i = 0; i < 2; ++i)
-				e[i] = c[i] + (e[i] - c[i]) * radius / toEnd;
+				e[i] = c[i] + ((e[i] - c[i]) * radius / toEnd);
 			if (Distance(s, e) < kSketchTolerance)
 				return invalid("a slot's start and end are at the same angle around its center");
 			type = swSketchSlotCreationType_arc;
@@ -282,8 +290,8 @@ namespace
 		// 2026-10-31).
 		ATL::CComVariant segments;
 		const HRESULT hr = sketchManager->CreatePolygon(c[0], c[1], 0.0,
-			c[0] + polygon.corner_radius() * std::cos(polygon.angle()),
-			c[1] + polygon.corner_radius() * std::sin(polygon.angle()), 0.0,
+			c[0] + (polygon.corner_radius() * std::cos(polygon.angle())),
+			c[1] + (polygon.corner_radius() * std::sin(polygon.angle())), 0.0,
 			polygon.sides(), polygon.inscribed() ? VARIANT_TRUE : VARIANT_FALSE, &segments);
 		if (FAILED(hr))
 			return ComError("ISketchManager::CreatePolygon", hr);
@@ -299,7 +307,7 @@ namespace
 	{
 		using Entity = sld_mcp::v1::SketchEntity;
 		auto invalid = [](const std::string& why) { return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, why); };
-		const grpc::Status mapFailed(grpc::StatusCode::INTERNAL,
+		grpc::Status mapFailed(grpc::StatusCode::INTERNAL,
 			"couldn't map a point into the sketch's coordinates");
 
 		// One entity, many segments: what's new is what counts, also what these
@@ -326,7 +334,7 @@ namespace
 				for (const sld_mcp::v1::SketchItemRef* p : {&item.start_point(), &item.end_point(), &item.center_point()})
 					if (p->point())
 						onSegment.insert(SketchKeyOf(*p));
-				if (ATL::CComQIPtr<ISketchSegment> segment(e.obj.p); segment && entity.construction())
+				if (const ATL::CComQIPtr<ISketchSegment> segment(e.obj.p); segment && entity.construction())
 					segment->put_ConstructionGeometry(VARIANT_TRUE);
 				created.push_back(e.obj);
 			}
@@ -345,7 +353,8 @@ namespace
 		case Entity::kLine:
 		{
 			what = "line";
-			double s[3], e[3];
+			double s[3];
+			double e[3];
 			if (!map(entity.line().start(), s) || !map(entity.line().end(), e))
 				return mapFailed;
 			if (Distance(s, e) < kSketchTolerance)
@@ -372,7 +381,8 @@ namespace
 		{
 			what = "arc";
 			const auto& arc = entity.arc();
-			double s[3], e[3];
+			double s[3];
+			double e[3];
 			if (!map(arc.start(), s) || !map(arc.end(), e))
 				return mapFailed;
 			if (arc.has_center())
@@ -389,7 +399,7 @@ namespace
 					return invalid("an arc's start and end must both be away from its center");
 				// The radius comes from the start; the end only gives the angle.
 				for (int i = 0; i < 2; ++i)
-					e[i] = c[i] + (e[i] - c[i]) * radius / toEnd;
+					e[i] = c[i] + ((e[i] - c[i]) * radius / toEnd);
 				if (Distance(s, e) < kSketchTolerance)
 					return invalid("an arc's start and end are at the same angle around its center -- "
 					               "draw a circle for a full turn");
@@ -440,7 +450,7 @@ namespace
 			// A spline whose last point is its first is closed.
 			if (spline.closed() && Distance(previous, first) >= kSketchTolerance)
 				data.insert(data.end(), first, first + 3);
-			ATL::CComVariant points = comvariant::FromDoubles(data.data(), data.size());
+			const ATL::CComVariant points = comvariant::FromDoubles(data.data(), data.size());
 			hr = sketchManager->CreateSpline(points, &segment);
 			break;
 		}
@@ -455,7 +465,7 @@ namespace
 				return ComError("ISketchManager::CreatePoint", hr);
 			if (!point)
 				return grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks didn't create the point");
-			created.push_back(point.p);
+			created.emplace_back(point.p);
 			return grpc::Status::OK;
 		}
 		case Entity::kEllipse:
@@ -470,8 +480,8 @@ namespace
 			const double ca = std::cos(ellipse.angle());
 			const double sa = std::sin(ellipse.angle());
 			hr = sketchManager->CreateEllipse(c[0], c[1], 0.0,
-				c[0] + ellipse.major_radius() * ca, c[1] + ellipse.major_radius() * sa, 0.0,
-				c[0] - ellipse.minor_radius() * sa, c[1] + ellipse.minor_radius() * ca, 0.0, &segment);
+				c[0] + (ellipse.major_radius() * ca), c[1] + (ellipse.major_radius() * sa), 0.0,
+				c[0] - (ellipse.minor_radius() * sa), c[1] + (ellipse.minor_radius() * ca), 0.0, &segment);
 			break;
 		}
 		default:
@@ -485,7 +495,7 @@ namespace
 				"SolidWorks didn't create the " + what + " (degenerate geometry?)");
 		if (entity.construction())
 			segment->put_ConstructionGeometry(VARIANT_TRUE);
-		created.push_back(segment.p);
+		created.emplace_back(segment.p);
 		return grpc::Status::OK;
 	}
 
@@ -534,7 +544,7 @@ grpc::Status SolidWorksService::CreateRectangleSketch(grpc::ServerContext* conte
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "plane must be FRONT, TOP or RIGHT");
 	const double halfWidth = request->width() / 2.0;
 	const double halfHeight = request->height() / 2.0;
-	if (!(std::isfinite(halfWidth) && halfWidth > 0.0 && std::isfinite(halfHeight) && halfHeight > 0.0))
+	if (!std::isfinite(halfWidth) || halfWidth <= 0.0 || !std::isfinite(halfHeight) || halfHeight <= 0.0)
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "width and height must be positive");
 
 	// The center is either 2D sketch coordinates or a model-space point that
@@ -555,7 +565,7 @@ grpc::Status SolidWorksService::CreateRectangleSketch(grpc::ServerContext* conte
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "center must be finite");
 
 	return m_executor.Execute(context, "CreateRectangleSketch", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -673,7 +683,7 @@ grpc::Status SolidWorksService::CreateRectangleSketch(grpc::ServerContext* conte
 
 		// An ISketch is also its IFeature in the tree; read the name while it's
 		// still the active sketch.
-		ATL::CComQIPtr<IFeature> sketchFeature(sketch.p);
+		const ATL::CComQIPtr<IFeature> sketchFeature(sketch.p);
 		ATL::CComBSTR sketchName;
 		if (sketchFeature)
 			sketchFeature->get_Name(&sketchName);
@@ -724,12 +734,12 @@ grpc::Status SolidWorksService::AddSketchEntities(grpc::ServerContext* context,
 	if (request->entities_size() > kMaxSketchEntities)
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "too many entities in one call (max 1000)");
 	for (int i = 0; i < request->entities_size(); ++i)
-		if (grpc::Status status = ValidateSketchEntity(request->entities(i)); !status.ok())
+		if (const grpc::Status status = ValidateSketchEntity(request->entities(i)); !status.ok())
 			return grpc::Status(status.error_code(),
 				"entity " + std::to_string(i + 1) + ": " + status.error_message());
 
 	return m_executor.Execute(context, "AddSketchEntities", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -754,7 +764,7 @@ grpc::Status SolidWorksService::AddSketchEntities(grpc::ServerContext* context,
 			return status;
 
 		ATL::CComPtr<ISketchManager> sketchManager;
-		HRESULT hr = doc->get_SketchManager(&sketchManager);
+		const HRESULT hr = doc->get_SketchManager(&sketchManager);
 		if (FAILED(hr))
 			return ComError("IModelDoc2::SketchManager", hr);
 		if (!sketchManager)
@@ -872,7 +882,7 @@ grpc::Status SolidWorksService::InspectSketch(grpc::ServerContext* context,
 {
 	// Read-only, but must not see a half-finished edit (see InspectModel).
 	return m_executor.Execute(context, "InspectSketch", ExecutionPolicy::Cancellable,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		long docType = swDocNONE;
 		if (grpc::Status status = GetActiveModel(swApp, doc, docType); !status.ok())
@@ -887,7 +897,7 @@ grpc::Status SolidWorksService::InspectSketch(grpc::ServerContext* context,
 			ATL::CComPtr<IDispatch> found;
 			if (grpc::Status status = ResolvePersistId(ext, request->sketch_persist_id(), found); !status.ok())
 				return status;
-			ATL::CComQIPtr<IFeature> asFeature(found.p);
+			const ATL::CComQIPtr<IFeature> asFeature(found.p);
 			const std::string type = asFeature ? FeatureTypeName(asFeature) : std::string();
 			if (type != "ProfileFeature" && type != "3DProfileFeature")
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "that id isn't a sketch");
@@ -897,10 +907,10 @@ grpc::Status SolidWorksService::InspectSketch(grpc::ServerContext* context,
 			return status;
 
 		// A sketch in an assembly component: say which, with its placement.
-		if (ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p); assembly)
+		if (const ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p); assembly)
 		{
 			PersistIds ids(ext);
-			if (ATL::CComPtr<IComponent2> component = ComponentOfFeature(assembly, feature, ids))
+			if (const ATL::CComPtr<IComponent2> component = ComponentOfFeature(assembly, feature, ids))
 			{
 				ATL::CComQIPtr<IMathUtility> math;
 				if (GetMathUtility(swApp, math).ok())

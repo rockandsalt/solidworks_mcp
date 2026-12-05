@@ -104,7 +104,8 @@ namespace
 	// neither lands on it; nothing is left behind then.
 	bool PointAtVertex(IModelDoc2* doc, IModelDocExtension* ext, IFeatureManager* featureManager, IVertex* vertex)
 	{
-		ATL::CComVariant edges, at;
+		ATL::CComVariant edges;
+		ATL::CComVariant at;
 		std::vector<double> target;
 		if (FAILED(vertex->GetEdges(&edges)) || FAILED(vertex->GetPoint(&at)) ||
 			(target = comvariant::ToDoubles(at)).size() < 3)
@@ -155,10 +156,10 @@ namespace
 				if (!ToSwPlaneConstraint(r.constraint()))
 					return bad("every plane reference needs a constraint");
 				if (r.constraint() == sld_mcp::v1::PLANE_CONSTRAINT_DISTANCE &&
-					!(std::isfinite(r.distance()) && r.distance() > 0.0))
+					(!std::isfinite(r.distance()) || r.distance() <= 0.0))
 					return bad("a distance must be more than 0");
 				if (r.constraint() == sld_mcp::v1::PLANE_CONSTRAINT_ANGLE &&
-					!(std::isfinite(r.angle()) && r.angle() > 0.0))
+					(!std::isfinite(r.angle()) || r.angle() <= 0.0))
 					return bad("an angle must be more than 0");
 			}
 			return grpc::Status::OK;
@@ -181,11 +182,11 @@ namespace
 			switch (point.along())
 			{
 			case sld_mcp::v1::ALONG_CURVE_DISTANCE:
-				if (!(std::isfinite(point.distance()) && point.distance() > 0.0))
+				if (!std::isfinite(point.distance()) || point.distance() <= 0.0)
 					return bad("a distance along the curve must be more than 0");
 				return grpc::Status::OK;
 			case sld_mcp::v1::ALONG_CURVE_PERCENT:
-				if (!(std::isfinite(point.percent()) && point.percent() >= 0.0 && point.percent() <= 100.0))
+				if (!std::isfinite(point.percent()) || point.percent() < 0.0 || point.percent() > 100.0)
 					return bad("a percentage must be 0 to 100");
 				return grpc::Status::OK;
 			case sld_mcp::v1::ALONG_CURVE_EVENLY:
@@ -210,7 +211,7 @@ grpc::Status SolidWorksService::CreateReferenceGeometry(grpc::ServerContext* con
 		return status;
 
 	return m_executor.Execute(context, "CreateReferenceGeometry", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;

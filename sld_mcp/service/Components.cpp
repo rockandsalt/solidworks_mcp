@@ -48,7 +48,7 @@ namespace
 		if (configuration.Length() == 0)
 			return grpc::Status::OK;
 		ATL::CComVariant namesVariant;
-		HRESULT hr = swApp->GetConfigurationNames(path, &namesVariant);
+		const HRESULT hr = swApp->GetConfigurationNames(path, &namesVariant);
 		if (FAILED(hr))
 			return ComError("ISldWorks::GetConfigurationNames", hr);
 		const std::vector<ATL::CComBSTR> names = comvariant::ToBstrs(namesVariant);
@@ -77,7 +77,7 @@ namespace
 		ATL::CComPtr<IDispatch> disp;
 		if (FAILED(math->CreateTransform(comvariant::FromDoubles(data.data(), data.size()), &disp)) || !disp)
 			return nullptr;
-		ATL::CComQIPtr<IMathTransform> xform(disp.p);
+		const ATL::CComQIPtr<IMathTransform> xform(disp.p);
 		return ATL::CComPtr<IMathTransform>(xform);
 	}
 
@@ -146,11 +146,11 @@ grpc::Status SolidWorksService::InsertComponents(grpc::ServerContext* context,
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "a placement isn't a finite position and axes");
 
 	return m_executor.Execute(context, "InsertComponents", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditableAssembly(swApp, doc); !status.ok())
 			return status;
-		ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p);
+		const ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p);
 		if (!assembly)
 			return grpc::Status(grpc::StatusCode::INTERNAL, "active assembly has no IAssemblyDoc interface");
 		ATL::CComPtr<IModelDocExtension> ext;
@@ -169,7 +169,7 @@ grpc::Status SolidWorksService::InsertComponents(grpc::ServerContext* context,
 			ATL::CComPtr<IDispatch> obj;
 			if (grpc::Status status = ResolvePersistId(ext, request->copy_of_persist_id(), obj); !status.ok())
 				return status;
-			ATL::CComQIPtr<IComponent2> original(obj.p);
+			const ATL::CComQIPtr<IComponent2> original(obj.p);
 			if (!original)
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "copy_of isn't a component");
 			HRESULT hr = original->GetPathName(&path);
@@ -206,8 +206,8 @@ grpc::Status SolidWorksService::InsertComponents(grpc::ServerContext* context,
 			return ComError("IAssemblyDoc::GetComponentCount", hr);
 
 		const int count = request->placements_size();
-		std::vector<ATL::CComBSTR> names(count, path);
-		std::vector<ATL::CComBSTR> coordinateSystems(count, ATL::CComBSTR(L""));
+		const std::vector<ATL::CComBSTR> names(count, path);
+		const std::vector<ATL::CComBSTR> coordinateSystems(count, ATL::CComBSTR(L""));
 		std::vector<double> transforms;
 		for (const auto& placement : request->placements())
 			AppendTransform(placement, transforms);
@@ -220,8 +220,8 @@ grpc::Status SolidWorksService::InsertComponents(grpc::ServerContext* context,
 
 		std::vector<ATL::CComPtr<IComponent2>> components;
 		for (const auto& disp : comvariant::ToDispatches(created))
-			if (ATL::CComQIPtr<IComponent2> component(disp.p); component)
-				components.push_back(ATL::CComPtr<IComponent2>(component));
+			if (const ATL::CComQIPtr<IComponent2> component(disp.p); component)
+				components.emplace_back(component);
 		if (components.size() != static_cast<size_t>(count))
 		{
 			DeleteComponents(doc, components);
@@ -276,11 +276,11 @@ grpc::Status SolidWorksService::ReplaceComponents(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "give the file to replace them with");
 
 	return m_executor.Execute(context, "ReplaceComponents", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditableAssembly(swApp, doc); !status.ok())
 			return status;
-		ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p);
+		const ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p);
 		if (!assembly)
 			return grpc::Status(grpc::StatusCode::INTERNAL, "active assembly has no IAssemblyDoc interface");
 		ATL::CComPtr<IModelDocExtension> ext;
@@ -314,11 +314,11 @@ grpc::Status SolidWorksService::ReplaceComponents(grpc::ServerContext* context,
 			ATL::CComPtr<IDispatch> obj;
 			if (grpc::Status status = ResolvePersistId(ext, persistId, obj); !status.ok())
 				return status;
-			ATL::CComQIPtr<IComponent2> component(obj.p);
+			const ATL::CComQIPtr<IComponent2> component(obj.p);
 			if (!component)
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "that isn't a component");
 			const std::string name = ComponentName(component);
-			if (ATL::CComPtr<IComponent2> parent = ParentOf(component))
+			if (const ATL::CComPtr<IComponent2> parent = ParentOf(component))
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 					"\"" + name + "\" is inside the subassembly \"" + ComponentName(parent) + "\" -- replace the "
 					"whole subassembly, or open its file (open_document) and replace the component there");
@@ -328,7 +328,7 @@ grpc::Status SolidWorksService::ReplaceComponents(grpc::ServerContext* context,
 					"\"" + name + "\" already is an instance of " + ToUtf8(path));
 			if (!targetIds.insert(ids.Get(component)).second)
 				continue;
-			targets.push_back(ATL::CComPtr<IComponent2>(component));
+			targets.emplace_back(component);
 			targetFiles.push_back(file);
 		}
 
@@ -501,11 +501,11 @@ grpc::Status SolidWorksService::FixComponents(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "give at least one component to fix or float");
 
 	return m_executor.Execute(context, "FixComponents", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditableAssembly(swApp, doc); !status.ok())
 			return status;
-		ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p);
+		const ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p);
 		if (!assembly)
 			return grpc::Status(grpc::StatusCode::INTERNAL, "active assembly has no IAssemblyDoc interface");
 		ATL::CComPtr<IModelDocExtension> ext;
@@ -528,21 +528,21 @@ grpc::Status SolidWorksService::FixComponents(grpc::ServerContext* context,
 			ATL::CComPtr<IDispatch> obj;
 			if (grpc::Status status = ResolvePersistId(ext, persistId, obj); !status.ok())
 				return status;
-			ATL::CComQIPtr<IComponent2> component(obj.p);
+			const ATL::CComQIPtr<IComponent2> component(obj.p);
 			if (!component)
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "that isn't a component");
-			if (ATL::CComPtr<IComponent2> parent = ParentOf(component))
+			if (const ATL::CComPtr<IComponent2> parent = ParentOf(component))
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 					"\"" + ComponentName(component) + "\" is inside the subassembly \"" + ComponentName(parent) +
 					"\" -- fix or float the whole subassembly, or open its file (open_document) and do it there");
 			if (!seen.insert(ids.Get(component)).second)
 				continue;
-			components.push_back(ATL::CComPtr<IComponent2>(component));
+			components.emplace_back(component);
 			DescribeComponent(component, ids, math, response->add_components()->mutable_before());
 			VARIANT_BOOL fixed = VARIANT_FALSE;
 			component->IsFixed(&fixed);
 			if ((fixed != VARIANT_FALSE) != fix)
-				toChange.push_back(ATL::CComPtr<IComponent2>(component));
+				toChange.emplace_back(component);
 		}
 
 		if (!toChange.empty())
@@ -563,7 +563,7 @@ grpc::Status SolidWorksService::FixComponents(grpc::ServerContext* context,
 			}
 			PreferenceToggles toggles(swApp);
 			toggles.Set(swShowErrorsEveryRebuild, false);
-			HRESULT hr = fix ? assembly->FixComponent() : assembly->UnfixComponent();
+			const HRESULT hr = fix ? assembly->FixComponent() : assembly->UnfixComponent();
 			doc->ClearSelection2(VARIANT_TRUE);
 			if (FAILED(hr))
 				return ComError(fix ? "IAssemblyDoc::FixComponent" : "IAssemblyDoc::UnfixComponent", hr);
@@ -606,11 +606,11 @@ grpc::Status SolidWorksService::MoveComponent(grpc::ServerContext* context,
 	const bool checkCollisions = request->check_collisions() || request->stop_at_collision();
 
 	return m_executor.Execute(context, "MoveComponent", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditableAssembly(swApp, doc); !status.ok())
 			return status;
-		ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p);
+		const ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p);
 		if (!assembly)
 			return grpc::Status(grpc::StatusCode::INTERNAL, "active assembly has no IAssemblyDoc interface");
 		ATL::CComPtr<IModelDocExtension> ext;
@@ -624,11 +624,11 @@ grpc::Status SolidWorksService::MoveComponent(grpc::ServerContext* context,
 		ATL::CComPtr<IDispatch> obj;
 		if (grpc::Status status = ResolvePersistId(ext, request->component_persist_id(), obj); !status.ok())
 			return status;
-		ATL::CComQIPtr<IComponent2> component(obj.p);
+		const ATL::CComQIPtr<IComponent2> component(obj.p);
 		if (!component)
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "that isn't a component");
 		const std::string name = ComponentName(component);
-		if (ATL::CComPtr<IComponent2> parent = ParentOf(component))
+		if (const ATL::CComPtr<IComponent2> parent = ParentOf(component))
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 				"\"" + name + "\" is inside the subassembly \"" + ComponentName(parent) +
 				"\" -- move the whole subassembly, or open its file (open_document) and move it there");
@@ -704,11 +704,11 @@ grpc::Status SolidWorksService::MoveComponent(grpc::ServerContext* context,
 			}
 			sld_mcp::v1::ComponentPlacement target;
 			SetPlacement(motion(static_cast<double>(k) / steps) * startPlacement, &target);
-			ATL::CComPtr<IMathTransform> xform = ToMathTransform(math, target);
+			const ATL::CComPtr<IMathTransform> xform = ToMathTransform(math, target);
 			if (!xform)
 				return grpc::Status(grpc::StatusCode::INTERNAL, "IMathUtility::CreateTransform failed");
 			VARIANT_BOOL ok = VARIANT_FALSE;
-			HRESULT hr = component->SetTransformAndSolve2(xform, &ok);
+			const HRESULT hr = component->SetTransformAndSolve2(xform, &ok);
 			if (FAILED(hr))
 				return ComError("IComponent2::SetTransformAndSolve2", hr);
 			if (!ok)
@@ -768,8 +768,8 @@ grpc::Status SolidWorksService::MoveComponent(grpc::ServerContext* context,
 
 		if (request->restore())
 		{
-			for (const auto& name : RestorePoses(doc, saved))
-				response->add_not_restored(name);
+			for (const auto& notRestored : RestorePoses(doc, saved))
+				response->add_not_restored(notRestored);
 			response->set_restored(response->not_restored_size() == 0);
 		}
 		doc->GraphicsRedraw2();
@@ -794,11 +794,11 @@ grpc::Status SolidWorksService::InspectMobility(grpc::ServerContext* context,
 	};
 
 	return m_executor.Execute(context, "InspectMobility", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditableAssembly(swApp, doc); !status.ok())
 			return status;
-		ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p);
+		const ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p);
 		if (!assembly)
 			return grpc::Status(grpc::StatusCode::INTERNAL, "active assembly has no IAssemblyDoc interface");
 		ATL::CComPtr<IModelDocExtension> ext;
@@ -835,15 +835,15 @@ grpc::Status SolidWorksService::InspectMobility(grpc::ServerContext* context,
 			ATL::CComPtr<IDispatch> obj;
 			if (grpc::Status status = ResolvePersistId(ext, persistId, obj); !status.ok())
 				return status;
-			ATL::CComQIPtr<IComponent2> component(obj.p);
+			const ATL::CComQIPtr<IComponent2> component(obj.p);
 			if (!component)
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "that isn't a component");
-			if (ATL::CComPtr<IComponent2> parent = ParentOf(component))
+			if (const ATL::CComPtr<IComponent2> parent = ParentOf(component))
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 					"\"" + ComponentName(component) + "\" is inside the subassembly \"" + ComponentName(parent) +
 					"\" -- it moves with the whole subassembly: ask about that, or open its file (open_document)");
 			if (targetIds.insert(ids.Get(component)).second)
-				targets.push_back(ATL::CComPtr<IComponent2>(component));
+				targets.emplace_back(component);
 		}
 
 		// A probe: from the starting pose, translate by +-step along an axis, or
@@ -883,7 +883,7 @@ grpc::Status SolidWorksService::InspectMobility(grpc::ServerContext* context,
 		std::set<std::string> movedOthers;
 		bool probedAny = false;
 		{
-			QuietSolves quiet(swApp, doc);
+			const QuietSolves quiet(swApp, doc);
 			for (size_t i = 0; i < targets.size(); ++i)
 			{
 				const auto& component = targets[i];
@@ -915,7 +915,7 @@ grpc::Status SolidWorksService::InspectMobility(grpc::ServerContext* context,
 					// The + nudge went all the way: that way is free, and the -
 					// one can't add a direction (it matters against a limit).
 					bool reached = false;
-					for (double sign : { 1.0, -1.0 })
+					for (const double sign : { 1.0, -1.0 })
 					{
 						if (reached)
 							break;
@@ -925,11 +925,11 @@ grpc::Status SolidWorksService::InspectMobility(grpc::ServerContext* context,
 						const Eigen::Affine3d wanted = nudge(axis, sign, center) * startPlacement;
 						sld_mcp::v1::ComponentPlacement target;
 						SetPlacement(wanted, &target);
-						ATL::CComPtr<IMathTransform> xform = ToMathTransform(math, target);
+						const ATL::CComPtr<IMathTransform> xform = ToMathTransform(math, target);
 						if (!xform)
 							return grpc::Status(grpc::StatusCode::INTERNAL, "IMathUtility::CreateTransform failed");
 						VARIANT_BOOL ok = VARIANT_FALSE;
-						HRESULT hr = component->SetTransformAndSolve2(xform, &ok);
+						const HRESULT hr = component->SetTransformAndSolve2(xform, &ok);
 						if (FAILED(hr))
 							return ComError("IComponent2::SetTransformAndSolve2", hr);
 						probe->set_refused(!ok);

@@ -92,7 +92,7 @@ grpc::Status SolidWorksService::InspectDrawing(grpc::ServerContext* context,
 {
 	// Read-only, but serialized with edits like InspectModel.
 	return m_executor.Execute(context, "InspectDrawing", ExecutionPolicy::Cancellable,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		ATL::CComQIPtr<IDrawingDoc> drawing;
 		if (grpc::Status status = GetActiveDrawing(swApp, doc, drawing); !status.ok())
@@ -105,7 +105,7 @@ grpc::Status SolidWorksService::InspectDrawing(grpc::ServerContext* context,
 			return status;
 
 		ATL::CComBSTR title;
-		HRESULT hr = doc->GetTitle(&title);
+		const HRESULT hr = doc->GetTitle(&title);
 		if (FAILED(hr))
 			return ComError("IModelDoc2::GetTitle", hr);
 		response->mutable_document()->set_title(ToUtf8(title));
@@ -157,7 +157,7 @@ grpc::Status SolidWorksService::AddDrawingDimensions(grpc::ServerContext* contex
 			return status;
 
 	return m_executor.Execute(context, "AddDrawingDimensions", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		ATL::CComQIPtr<IDrawingDoc> drawing;
 		if (grpc::Status status = GetActiveDrawing(swApp, doc, drawing); !status.ok())
@@ -245,7 +245,7 @@ grpc::Status SolidWorksService::AddDrawingDimensions(grpc::ServerContext* contex
 			const double at[3] = { dim.text_x(), dim.text_y(), 0.0 };
 			ATL::CComPtr<IDispatch> createdDisp;
 			const HRESULT hr = CreateDimension(doc, dim.kind(), at, createdDisp);
-			ATL::CComQIPtr<IDisplayDimension> display(createdDisp.p);
+			const ATL::CComQIPtr<IDisplayDimension> display(createdDisp.p);
 			if (FAILED(hr) || !display)
 			{
 				failure = grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
@@ -254,7 +254,7 @@ grpc::Status SolidWorksService::AddDrawingDimensions(grpc::ServerContext* contex
 					"or arc seen face-on, angle two straight edges)");
 				break;
 			}
-			created.push_back(ATL::CComPtr<IDisplayDimension>(display));
+			created.emplace_back(display);
 
 			sld_mcp::v1::DrawingDimensionResult* result = response->add_dimensions();
 			result->set_view_name(ViewName(ctx->view));
@@ -282,7 +282,7 @@ grpc::Status SolidWorksService::InsertModelItems(grpc::ServerContext* context,
 	sld_mcp::v1::InsertModelItemsResponse* response)
 {
 	return m_executor.Execute(context, "InsertModelItems", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		ATL::CComQIPtr<IDrawingDoc> drawing;
 		if (grpc::Status status = GetActiveDrawing(swApp, doc, drawing); !status.ok())
@@ -348,7 +348,7 @@ grpc::Status SolidWorksService::InsertModelItems(grpc::ServerContext* context,
 
 		const long types = request->types() != 0 ? request->types() : static_cast<long>(swInsertDimensionsMarkedForDrawing);
 		ATL::CComVariant inserted;
-		HRESULT hr = drawing->InsertModelAnnotations3(swImportModelItemsFromEntireModel, types,
+		const HRESULT hr = drawing->InsertModelAnnotations3(swImportModelItemsFromEntireModel, types,
 			allViews ? VARIANT_TRUE : VARIANT_FALSE,
 			request->include_duplicates() ? VARIANT_TRUE : VARIANT_FALSE,
 			request->include_hidden_features() ? VARIANT_TRUE : VARIANT_FALSE,
@@ -397,7 +397,7 @@ grpc::Status SolidWorksService::RenderDrawing(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "dpi must be 100..300 and max_px 100..8000");
 
 	return m_executor.Execute(context, "RenderDrawing", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		ATL::CComQIPtr<IDrawingDoc> drawing;
 		if (grpc::Status status = GetActiveDrawing(swApp, doc, drawing); !status.ok())
@@ -427,7 +427,8 @@ grpc::Status SolidWorksService::RenderDrawing(grpc::ServerContext* context,
 		}
 
 		// [paper size, template, scale 1, scale 2, first angle, width, height, ...]
-		double width = 0.0, height = 0.0;
+		double width = 0.0;
+		double height = 0.0;
 		ATL::CComVariant properties;
 		if (sheet->sheet && SUCCEEDED(sheet->sheet->GetProperties2(&properties)))
 			if (const std::vector<double> p = comvariant::ToDoubles(properties); p.size() >= 7)
@@ -435,7 +436,7 @@ grpc::Status SolidWorksService::RenderDrawing(grpc::ServerContext* context,
 				width = p[5];
 				height = p[6];
 			}
-		if (!(width > 0.0 && height > 0.0))
+		if (!std::isfinite(width) || !std::isfinite(height) || width <= 0.0 || height <= 0.0)
 			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "SolidWorks didn't give sheet " + wanted + "'s size");
 		dpi = std::max(100.0, std::floor(std::min(dpi, maxSide * kMetersPerInch / std::max(width, height))));
 
@@ -465,14 +466,18 @@ grpc::Status SolidWorksService::RenderDrawing(grpc::ServerContext* context,
 		struct RemoveDir
 		{
 			std::filesystem::path path;
+			RemoveDir(const RemoveDir&) = delete;
+			RemoveDir& operator=(const RemoveDir&) = delete;
+			// NOLINTNEXTLINE(bugprone-exception-escape): only bad_alloc, which terminates anyway.
 			~RemoveDir() { std::error_code ignored; std::filesystem::remove_all(path, ignored); }
-		} removeDir{ dir };
+		} const removeDir{ dir };
 
 		std::string failures;
 		for (const char* format : { "png", "jpg" })
 		{
 			const std::filesystem::path file = dir / (std::string("sheet.") + format);
-			long errors = 0, warnings = 0;
+			long errors = 0;
+			long warnings = 0;
 			VARIANT_BOOL ok = VARIANT_FALSE;
 			const HRESULT hr = ext->SaveAs(ATL::CComBSTR(file.wstring().c_str()), swSaveAsCurrentVersion,
 				swSaveAsOptions_Silent | swSaveAsOptions_Copy, nullptr, &errors, &warnings, &ok);
@@ -520,7 +525,8 @@ grpc::Status SolidWorksService::RenderDrawing(grpc::ServerContext* context,
 				continue;
 			sld_mcp::v1::SheetViewOutline* out = response->add_views();
 			out->set_name(ViewName(view));
-			const double lo[3] = { o[0], o[1], 0.0 }, hi[3] = { o[2], o[3], 0.0 };
+			const double lo[3] = { o[0], o[1], 0.0 };
+			const double hi[3] = { o[2], o[3], 0.0 };
 			SetVec3(out->mutable_outline()->mutable_min(), lo);
 			SetVec3(out->mutable_outline()->mutable_max(), hi);
 		}
@@ -534,7 +540,8 @@ namespace
 	bool DeleteSheet(IModelDoc2* doc, IModelDocExtension* ext, const std::string& name)
 	{
 		doc->ClearSelection2(VARIANT_TRUE);
-		VARIANT_BOOL selected = VARIANT_FALSE, deleted = VARIANT_FALSE;
+		VARIANT_BOOL selected = VARIANT_FALSE;
+		VARIANT_BOOL deleted = VARIANT_FALSE;
 		if (FAILED(ext->SelectByID2(FromUtf8(name), ATL::CComBSTR(L"SHEET"), 0.0, 0.0, 0.0, VARIANT_FALSE, 0, nullptr,
 			swSelectOptionDefault, &selected)) || !selected)
 			return false;
@@ -554,7 +561,10 @@ namespace
 			if (ViewType(view) != swDrawingProjectedView)
 				continue;
 			long mode = swHIDDEN;
-			VARIANT_BOOL useParent = VARIANT_FALSE, faceted = VARIANT_FALSE, edges = VARIANT_FALSE, ok = VARIANT_FALSE;
+			VARIANT_BOOL useParent = VARIANT_FALSE;
+			VARIANT_BOOL faceted = VARIANT_FALSE;
+			VARIANT_BOOL edges = VARIANT_FALSE;
+			VARIANT_BOOL ok = VARIANT_FALSE;
 			if (FAILED(view->GetDisplayMode2(&mode)) || FAILED(view->GetUseParentDisplayMode(&useParent)))
 				continue;
 			view->GetFacettedHlrDisplay(&faceted);
@@ -582,7 +592,8 @@ grpc::Status SolidWorksService::SetupSheet(grpc::ServerContext* context,
 	if (request->has_paper_size() && (request->paper_size() < swDwgPaperAsize || request->paper_size() > swDwgPapersUserDefined))
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "unknown paper size " + std::to_string(request->paper_size()));
 	if (request->has_paper_size() && request->paper_size() == swDwgPapersUserDefined &&
-		!(request->width() > 0.0 && request->height() > 0.0))
+		(!std::isfinite(request->width()) || !std::isfinite(request->height()) ||
+			request->width() <= 0.0 || request->height() <= 0.0))
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "a user-defined paper size needs a width and height above 0");
 	if (request->has_scale_numerator() && !(request->scale_numerator() > 0.0 && request->scale_denominator() > 0.0 &&
 		std::isfinite(request->scale_numerator()) && std::isfinite(request->scale_denominator())))
@@ -591,7 +602,7 @@ grpc::Status SolidWorksService::SetupSheet(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "a new sheet is named by sheet_name, not new_name");
 
 	return m_executor.Execute(context, "SetupSheet", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		ATL::CComQIPtr<IDrawingDoc> drawing;
 		if (grpc::Status status = GetActiveDrawing(swApp, doc, drawing); !status.ok())
@@ -667,7 +678,7 @@ grpc::Status SolidWorksService::SetupSheet(grpc::ServerContext* context,
 				if (grpc::Status status = ReadSheetSetup(current, before); !status.ok())
 					return status;
 				VARIANT_BOOL ok = VARIANT_FALSE;
-				HRESULT hr = drawing->NewSheet3(FromUtf8(target),
+				const HRESULT hr = drawing->NewSheet3(FromUtf8(target),
 					before.paperSize >= 0 ? before.paperSize : static_cast<long>(swDwgPapersUserDefined),
 					before.HasFormat() ? before.templateType : static_cast<long>(swDwgTemplateNone),
 					before.scaleNumerator, before.scaleDenominator, before.firstAngle ? VARIANT_TRUE : VARIANT_FALSE,
@@ -713,12 +724,12 @@ grpc::Status SolidWorksService::SetupSheet(grpc::ServerContext* context,
 				return undo(grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks didn't show the sheet " + target));
 
 			SheetSetup after;
-			if (grpc::Status status = ChangeActiveSheet(drawing, change, after); !status.ok())
+			if (const grpc::Status status = ChangeActiveSheet(drawing, change, after); !status.ok())
 				return undo(status);
 			if (!request->new_name().empty() && request->new_name() != target)
 			{
 				ATL::CComPtr<ISheet> current;
-				if (grpc::Status status = ActiveSheet(drawing, current); !status.ok())
+				if (const grpc::Status status = ActiveSheet(drawing, current); !status.ok())
 					return undo(status);
 				// SetName ignores a name it doesn't take (empty, with "@", taken).
 				current->SetName(FromUtf8(request->new_name()));
@@ -788,7 +799,7 @@ namespace
 		ATL::CComPtr<IDispatch> disp;
 		if (FAILED(swApp->GetOpenDocumentByName(ATL::CComBSTR(path.c_str()), &disp)) || !disp)
 			return {};
-		ATL::CComQIPtr<IModelDoc2> doc(disp.p);
+		const ATL::CComQIPtr<IModelDoc2> doc(disp.p);
 		return ATL::CComPtr<IModelDoc2>(doc);
 	}
 
@@ -826,7 +837,7 @@ namespace
 	{
 		ATL::CComVariant namesVar;
 		HRESULT hr = S_OK;
-		if (ATL::CComPtr<IModelDoc2> model = OpenModel(swApp, modelPath))
+		if (const ATL::CComPtr<IModelDoc2> model = OpenModel(swApp, modelPath))
 			hr = model->GetConfigurationNames(&namesVar);
 		else
 			hr = swApp->GetConfigurationNames(ATL::CComBSTR(modelPath.c_str()), &namesVar);
@@ -877,11 +888,12 @@ namespace
 		if (SUCCEEDED(swApp->GetDocuments(&docs)))
 			for (const auto& disp : comvariant::ToDispatches(docs))
 			{
-				ATL::CComQIPtr<IModelDoc2> doc(disp.p);
+				const ATL::CComQIPtr<IModelDoc2> doc(disp.p);
 				long type = swDocNONE;
 				if (!doc || FAILED(doc->GetType(&type)) || (type != swDocPART && type != swDocASSEMBLY))
 					continue;
-				ATL::CComBSTR path, title;
+				ATL::CComBSTR path;
+				ATL::CComBSTR title;
 				doc->GetPathName(&path);
 				doc->GetTitle(&title);
 				add(ToUtf8(path), ToUtf8(title), false, type == swDocASSEMBLY);
@@ -892,6 +904,7 @@ namespace
 	std::string CandidateList(const std::vector<ModelCandidate>& candidates)
 	{
 		std::vector<std::string> names;
+		names.reserve(candidates.size());
 		for (const auto& c : candidates)
 			names.push_back(c.path.empty() ? c.title + " (never saved)" : FileNameOf(c.path));
 		return JoinNames(names);
@@ -963,6 +976,7 @@ namespace
 		if (matches.size() > 1)
 		{
 			std::vector<std::string> paths;
+			paths.reserve(matches.size());
 			for (const auto* c : matches)
 				paths.push_back(c->path.empty() ? c->title : c->path);
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
@@ -1037,7 +1051,7 @@ namespace
 		ATL::CComPtr<IDispatch> disp;
 		if (FAILED(view->GetBaseView(&disp)) || !disp)
 			return {};
-		ATL::CComQIPtr<IView> base(disp.p);
+		const ATL::CComQIPtr<IView> base(disp.p);
 		return ATL::CComPtr<IView>(base);
 	}
 
@@ -1069,7 +1083,7 @@ namespace
 		bool parentDisplay = false;
 		std::string name;
 
-		bool ScaleIs(const ViewState& s) const
+		[[nodiscard]] bool ScaleIs(const ViewState& s) const
 		{
 			switch (scale)
 			{
@@ -1114,7 +1128,7 @@ namespace
 	{
 		grpc::Status first = grpc::Status::OK;
 		// False when the caller should stop.
-		auto step = [&](grpc::Status status) {
+		auto step = [&](const grpc::Status& status) {
 			if (!status.ok() && first.ok())
 				first = status;
 			return status.ok() || bestEffort;
@@ -1124,7 +1138,7 @@ namespace
 		const std::string modelPath = ToUtf8(ATL::CComBSTR(c.modelPath.c_str()));
 		if (!c.modelPath.empty() && !EqualsIgnoringCase(ViewModelPath(view), modelPath))
 		{
-			ATL::CComVariant views = comvariant::FromDispatches({ view });
+			const ATL::CComVariant views = comvariant::FromDispatches({ view });
 			// The instances to replace are the view's root drawing component:
 			// with none given SolidWorks throws (RPC_E_SERVERFAULT), even for a
 			// part view.
@@ -1133,7 +1147,7 @@ namespace
 			if (SUCCEEDED(view->get_RootDrawingComponent(&root)) && root)
 				instances = comvariant::FromDispatches({ root.p });
 			VARIANT_BOOL ok = VARIANT_FALSE;
-			HRESULT hr = drawing->ReplaceViewModel(ATL::CComBSTR(c.modelPath.c_str()), views, instances, &ok);
+			const HRESULT hr = drawing->ReplaceViewModel(ATL::CComBSTR(c.modelPath.c_str()), views, instances, &ok);
 			if (!step(FAILED(hr) ? ComError("IDrawingDoc::ReplaceViewModel", hr)
 				: !ok || !EqualsIgnoringCase(ViewModelPath(view), modelPath)
 				? grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
@@ -1218,7 +1232,7 @@ namespace
 			const ViewState s = ReadViewState(view);
 			long mode = c.mode.value_or(s.mode);
 			if (c.parentDisplay)
-				if (ATL::CComPtr<IView> base = BaseViewOf(view))
+				if (const ATL::CComPtr<IView> base = BaseViewOf(view))
 					mode = ViewDisplayMode(base);
 			if (s.mode != mode || s.parentDisplay != c.parentDisplay)
 			{
@@ -1242,7 +1256,7 @@ namespace
 		if (c.position)
 		{
 			const double at[2] = { c.position->first, c.position->second };
-			HRESULT hr = view->put_Position(comvariant::FromDoubles(at, 2));
+			const HRESULT hr = view->put_Position(comvariant::FromDoubles(at, 2));
 			if (!step(FAILED(hr) ? ComError("IView::Position", hr) : grpc::Status::OK))
 				return first;
 		}
@@ -1290,7 +1304,7 @@ grpc::Status SolidWorksService::SetupDrawingView(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "the view's position must be finite");
 
 	return m_executor.Execute(context, "SetupDrawingView", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		ATL::CComQIPtr<IDrawingDoc> drawing;
 		if (grpc::Status status = GetActiveDrawing(swApp, doc, drawing); !status.ok())
@@ -1331,7 +1345,7 @@ grpc::Status SolidWorksService::SetupDrawingView(grpc::ServerContext* context,
 		{
 			if (!request->orientation().empty() && !HasOwnOrientation(view))
 			{
-				ATL::CComPtr<IView> base = BaseViewOf(view);
+				const ATL::CComPtr<IView> base = BaseViewOf(view);
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, request->view_name() + " is derived from " +
 					(base ? ViewName(base) : std::string("another view")) +
 					": it looks the way that view's orientation and the sheet's projection say -- change that view's "
@@ -1402,7 +1416,9 @@ grpc::Status SolidWorksService::SetupDrawingView(grpc::ServerContext* context,
 			if (create)
 			{
 				const std::string wanted = change.orientation.empty() ? "*Front" : change.orientation;
-				const auto [x, y] = change.position.value_or(std::make_pair(sheetBefore.width / 2, sheetBefore.height / 2));
+				const auto position = change.position.value_or(std::make_pair(sheetBefore.width / 2, sheetBefore.height / 2));
+				const double x = position.first;
+				const double y = position.second;
 				auto createView = [&](const std::string& orientation) {
 					doc->ClearSelection2(VARIANT_TRUE);
 					return drawing->CreateDrawViewFromModelView3(ATL::CComBSTR(change.modelPath.c_str()),
@@ -1458,7 +1474,7 @@ grpc::Status SolidWorksService::SetupDrawingView(grpc::ServerContext* context,
 				doc->EditRebuild3(&rebuilt);
 				return failure;
 			};
-			if (grpc::Status status = ApplyViewChange(doc, drawing, ext, view, change, false); !status.ok())
+			if (const grpc::Status status = ApplyViewChange(doc, drawing, ext, view, change, false); !status.ok())
 				return undo(status);
 			doc->ClearSelection2(VARIANT_TRUE);
 			VARIANT_BOOL rebuilt = VARIANT_FALSE;

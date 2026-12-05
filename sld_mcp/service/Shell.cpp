@@ -40,7 +40,7 @@ namespace
 		for (const Selection* selection : { &open, &thick })
 			for (const Pick& pick : selection->picks)
 			{
-				ATL::CComQIPtr<IFace2> face(pick.obj.p);
+				const ATL::CComQIPtr<IFace2> face(pick.obj.p);
 				ATL::CComPtr<IBody2> body;
 				if (!face || FAILED(face->IGetBody(&body)) || !body)
 					continue;
@@ -100,7 +100,7 @@ grpc::Status SolidWorksService::ShellBody(grpc::ServerContext* context,
 	sld_mcp::v1::EdgeFeatureResponse* response)
 {
 	const double thickness = request->thickness();
-	if (!(std::isfinite(thickness) && thickness > 0.0))
+	if (!std::isfinite(thickness) || thickness <= 0.0)
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "thickness must be positive");
 	if (request->open_faces_size() + request->face_thicknesses_size() > kMaxFaces)
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
@@ -109,11 +109,11 @@ grpc::Status SolidWorksService::ShellBody(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 			"give a body only for a closed shell of one even thickness: open_faces already say which body");
 	for (const auto& entry : request->face_thicknesses())
-		if (!(std::isfinite(entry.thickness()) && entry.thickness() > 0.0))
+		if (!std::isfinite(entry.thickness()) || entry.thickness() <= 0.0)
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "face thicknesses must be positive");
 
 	return m_executor.Execute(context, "ShellBody", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -137,9 +137,9 @@ grpc::Status SolidWorksService::ShellBody(grpc::ServerContext* context,
 		if (!request->body().empty())
 		{
 			ATL::CComPtr<IDispatch> obj;
-			if (grpc::Status status = ResolvePersistId(ext, request->body(), obj); !status.ok())
+			if (const grpc::Status status = ResolvePersistId(ext, request->body(), obj); !status.ok())
 				return grpc::Status(status.error_code(), "body " + status.error_message());
-			ATL::CComQIPtr<IBody2> body(obj.p);
+			const ATL::CComQIPtr<IBody2> body(obj.p);
 			if (!body)
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "body: that isn't a body");
 			bodies.push_back(body);
@@ -175,7 +175,7 @@ grpc::Status SolidWorksService::ShellBody(grpc::ServerContext* context,
 
 		const double volumeBefore = SolidVolume(doc);
 		const NewFeatureWatch watch(doc);
-		HRESULT hr = doc->InsertFeatureShell(thickness, request->outward() ? VARIANT_TRUE : VARIANT_FALSE);
+		const HRESULT hr = doc->InsertFeatureShell(thickness, request->outward() ? VARIANT_TRUE : VARIANT_FALSE);
 		doc->ClearSelection2(VARIANT_TRUE);
 		if (FAILED(hr))
 			return ComError("IModelDoc2::InsertFeatureShell", hr);

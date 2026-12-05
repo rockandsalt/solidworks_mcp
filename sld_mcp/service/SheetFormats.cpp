@@ -27,8 +27,8 @@ namespace
 		ATL::CComVariant segments;
 		if (SUCCEEDED(sheet->GetTemplateSketch(&sketch)) && sketch && SUCCEEDED(sketch->GetSketchSegments(&segments)))
 			for (const auto& disp : comvariant::ToDispatches(segments))
-				if (ATL::CComQIPtr<ISketchSegment> segment(disp.p); segment)
-					out.push_back(ATL::CComPtr<ISketchSegment>(segment));
+				if (const ATL::CComQIPtr<ISketchSegment> segment(disp.p); segment)
+					out.emplace_back(segment);
 		return out;
 	}
 
@@ -94,7 +94,7 @@ namespace
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, which + " has no text");
 			if (!IsFinite(n.position()) || !std::isfinite(n.angle()))
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, which + "'s position must be finite");
-			if (!(n.text_height() >= 0.0 && n.text_height() < 1.0))
+			if (!std::isfinite(n.text_height()) || n.text_height() < 0.0 || n.text_height() >= 1.0)
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, which + "'s text height must be meters above 0");
 			if (n.justification() < 0 || n.justification() > swTextJustificationRight)
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, which + ": unknown justification " +
@@ -155,7 +155,7 @@ grpc::Status SolidWorksService::DrawSheetFormat(grpc::ServerContext* context,
 		return status;
 
 	return m_executor.Execute(context, "DrawSheetFormat", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		ATL::CComQIPtr<IDrawingDoc> drawing;
 		if (grpc::Status status = GetActiveDrawing(swApp, doc, drawing); !status.ok())
@@ -277,7 +277,7 @@ grpc::Status SolidWorksService::DrawSheetFormat(grpc::ServerContext* context,
 					status = grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "SolidWorks didn't add " + which);
 					break;
 				}
-				addedNotes.push_back(ATL::CComPtr<IAnnotation>(annotation));
+				addedNotes.emplace_back(annotation);
 				if (AnnotationOwnerOf(annotation, nullptr) != sld_mcp::v1::ANNOTATION_OWNER_SHEET_FORMAT)
 				{
 					status = grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks put " + which + " outside the sheet format");
@@ -289,7 +289,7 @@ grpc::Status SolidWorksService::DrawSheetFormat(grpc::ServerContext* context,
 					status = grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, which + ": " + problem);
 					break;
 				}
-				keep.push_back(ATL::CComPtr<INote>(note));
+				keep.emplace_back(note);
 				if (n.field())
 					fields.push_back(noteDisp);
 			}
@@ -312,7 +312,7 @@ grpc::Status SolidWorksService::DrawSheetFormat(grpc::ServerContext* context,
 				else
 				{
 					block.Release();
-					HRESULT hr = sheet->sheet->InsertTitleBlock(comvariant::FromDispatches(fields), &block);
+					const HRESULT hr = sheet->sheet->InsertTitleBlock(comvariant::FromDispatches(fields), &block);
 					long count = 0;
 					if (SUCCEEDED(hr) && block && SUCCEEDED(block->GetNoteCount(&count)) && count > 0)
 						response->set_fields_defined(static_cast<int32_t>(count));

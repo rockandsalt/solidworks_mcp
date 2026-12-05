@@ -57,21 +57,21 @@ namespace
 		std::map<SketchItemKey, sld_mcp::v1::SketchItem> before;
 
 		// Whether any segment changed, appeared or went since the edit started.
-		bool Changed() const
+		[[nodiscard]] bool Changed() const
 		{
 			SketchItems now;
 			now.Load(sketch);
 			const auto after = SegmentsOf(now);
 			if (after.size() != before.size())
 				return true;
-			for (const auto& [key, item] : after)
-				if (auto old = before.find(key); old == before.end() || !SameGeometry(old->second, item))
-					return true;
-			return false;
+			return std::any_of(after.begin(), after.end(), [&](const auto& entry) {
+				const auto old = before.find(entry.first);
+				return old == before.end() || !SameGeometry(old->second, entry.second);
+			});
 		}
 
 		// How many new segments of a kind there are.
-		int CountNew(long type) const
+		[[nodiscard]] int CountNew(long type) const
 		{
 			SketchItems now;
 			now.Load(sketch);
@@ -83,7 +83,7 @@ namespace
 		}
 
 		// A segment as it was when the edit started (null if it wasn't there).
-		const sld_mcp::v1::SketchItem* Old(const sld_mcp::v1::SketchItemRef& ref) const
+		[[nodiscard]] const sld_mcp::v1::SketchItem* Old(const sld_mcp::v1::SketchItemRef& ref) const
 		{
 			auto it = before.find(SketchKeyOf(ref));
 			return it == before.end() ? nullptr : &it->second;
@@ -164,7 +164,7 @@ namespace
 		const std::set<SketchItemKey> keysBefore = SketchKeys(open.items);
 
 		doc->ClearSelection2(VARIANT_TRUE);
-		const grpc::Status failure = edit(open);
+		grpc::Status failure = edit(open);
 		doc->ClearSelection2(VARIANT_TRUE);
 
 		std::set<SketchItemKey> added;
@@ -241,13 +241,13 @@ namespace
 		switch (request.kind_case())
 		{
 		case sld_mcp::v1::SketchCornersRequest::kFilletRadius:
-			if (!(std::isfinite(request.fillet_radius()) && request.fillet_radius() > 0.0))
+			if (!std::isfinite(request.fillet_radius()) || request.fillet_radius() <= 0.0)
 				return invalid("a fillet's radius must be more than 0");
 			return grpc::Status::OK;
 		case sld_mcp::v1::SketchCornersRequest::kChamfer:
 		{
 			const auto& chamfer = request.chamfer();
-			if (!(std::isfinite(chamfer.distance()) && chamfer.distance() > 0.0))
+			if (!std::isfinite(chamfer.distance()) || chamfer.distance() <= 0.0)
 				return invalid("a chamfer's distance must be more than 0");
 			if (chamfer.kind() == sld_mcp::v1::SKETCH_CHAMFER_KIND_EQUAL)
 				return grpc::Status::OK;
@@ -256,7 +256,7 @@ namespace
 				return invalid("a chamfer's kind must be EQUAL, DISTANCES or ANGLE");
 			if (points > 0)
 				return invalid("a chamfer with two different sides needs the two segments, to say which is which");
-			if (!(std::isfinite(chamfer.second()) && chamfer.second() > 0.0))
+			if (!std::isfinite(chamfer.second()) || chamfer.second() <= 0.0)
 				return invalid("a chamfer's second distance or angle must be more than 0");
 			if (chamfer.kind() == sld_mcp::v1::SKETCH_CHAMFER_KIND_ANGLE && chamfer.second() >= M_PI)
 				return invalid("a chamfer's angle must be under 180 degrees");
@@ -279,7 +279,7 @@ grpc::Status SolidWorksService::SketchCorners(grpc::ServerContext* context,
 	const int corners = refs.front().point() ? static_cast<int>(refs.size()) : 1;
 
 	return m_executor.Execute(context, "SketchCorners", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		return RunSketchEdit(swApp, request->sketch_name(), refs, response, [&](OpenEdit& open) -> grpc::Status {
 			// SolidWorks puts the first distance on the segment selected last.
 			std::vector<sld_mcp::v1::SketchItemRef> order = refs;
@@ -359,7 +359,7 @@ grpc::Status SolidWorksService::TrimSketchEntity(grpc::ServerContext* context,
 		refs.push_back(request->other());
 
 	return m_executor.Execute(context, "TrimSketchEntity", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		return RunSketchEdit(swApp, request->sketch_name(), refs, response, [&](OpenEdit& open) -> grpc::Status {
 			// SketchTrim and SketchExtend take sketch coordinates.
 			double at[3] = {request->at().x(), request->at().y(), 0.0};

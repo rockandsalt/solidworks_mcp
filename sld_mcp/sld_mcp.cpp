@@ -3,7 +3,7 @@
 
 #include "pch.h"
 #include "framework.h"
-#include "resource.h"
+#include "Resource.h"
 #include "sldmcp_i.h"
 #include "dllmain.h"
 
@@ -82,7 +82,7 @@ _Use_decl_annotations_
 STDAPI DllUnregisterServer(void)
 {
 	UnregisterSwAddin();
-	HRESULT hr = _AtlModule.DllUnregisterServer();
+	const HRESULT hr = _AtlModule.DllUnregisterServer();
 	return hr;
 }
 

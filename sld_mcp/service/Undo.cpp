@@ -47,7 +47,7 @@ grpc::Status SolidWorksService::Undo(grpc::ServerContext* context,
 			"steps must be between 1 and " + std::to_string(kMaxSteps));
 
 	return m_executor.Execute(context, "Undo", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		HRESULT hr = swApp->get_IActiveDoc2(&doc);
 		if (FAILED(hr))

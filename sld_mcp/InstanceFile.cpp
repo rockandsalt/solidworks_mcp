@@ -18,7 +18,7 @@ namespace
 	std::wstring InstancesDirectory()
 	{
 		wchar_t base[MAX_PATH] = {};
-		DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH);
+		const DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH);
 		if (len == 0 || len >= MAX_PATH)
 			throw std::runtime_error("LOCALAPPDATA isn't set, so there's nowhere to publish the port");
 
@@ -36,9 +36,9 @@ namespace
 	{
 		std::time_t now = std::time(nullptr);
 		std::tm utc = {};
-		gmtime_s(&utc, &now);
+		(void)gmtime_s(&utc, &now);
 		char text[32] = {};
-		std::strftime(text, sizeof(text), "%Y-%m-%dT%H:%M:%SZ", &utc);
+		(void)std::strftime(text, sizeof(text), "%Y-%m-%dT%H:%M:%SZ", &utc);
 		return text;
 	}
 }
@@ -50,10 +50,10 @@ std::string NewToken()
 		throw std::runtime_error("couldn't generate the connection token");
 
 	std::string token;
-	for (unsigned char byte : bytes)
+	for (const unsigned char byte : bytes)
 	{
 		char hex[3] = {};
-		std::snprintf(hex, sizeof(hex), "%02x", byte);
+		(void)std::snprintf(hex, sizeof(hex), "%02x", byte);
 		token += hex;
 	}
 	return token;
@@ -66,7 +66,7 @@ InstanceFile::InstanceFile(int port, const std::string& token)
 	m_path = dir + L"\\" + std::to_wstring(pid) + L".json";
 
 	const std::string json = "{\"pid\": " + std::to_string(pid) + ", \"port\": " + std::to_string(port) +
-		", \"token\": \"" + token + "\", \"started\": \"" + UtcNow() + "\"}\n";
+		R"(, "token": ")" + token + R"(", "started": ")" + UtcNow() + "\"}\n";
 
 	// Written next to it and renamed into place, so a reader never sees half
 	// a file.
@@ -79,7 +79,7 @@ InstanceFile::InstanceFile(int port, const std::string& token)
 	CloseHandle(file);
 	if (!ok || written != json.size() || !MoveFileExW(temp.c_str(), m_path.c_str(), MOVEFILE_REPLACE_EXISTING))
 	{
-		std::string error = Win32Error("couldn't write the sld_mcp instance file");
+		const std::string error = Win32Error("couldn't write the sld_mcp instance file");
 		DeleteFileW(temp.c_str());
 		throw std::runtime_error(error);
 	}

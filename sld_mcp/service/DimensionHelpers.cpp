@@ -69,7 +69,7 @@ namespace sld_mcp::service
 			return out;
 		while (disp && out.size() < kMaxSketchItems)
 		{
-			if (ATL::CComQIPtr<IDisplayDimension> display(disp.p); display)
+			if (const ATL::CComQIPtr<IDisplayDimension> display(disp.p); display)
 				out.push_back(display);
 			ATL::CComPtr<IDispatch> next;
 			if (FAILED(feature->GetNextDisplayDimension(disp, &next)))

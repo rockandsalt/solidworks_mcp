@@ -23,7 +23,7 @@
 #endif
 #include <winsock2.h>
 
-#include "resource.h"
+#include "Resource.h"
 #include <atlbase.h>
 #include <atlcom.h>
 #include <atlctl.h>

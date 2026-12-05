@@ -22,7 +22,8 @@ grpc::Status SolidWorksService::AddMate(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "a mate takes exactly two entities");
 	if (request->entity_persist_ids(0) == request->entity_persist_ids(1))
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "the two entities are the same one");
-	double distance = 0.0, angle = 0.0;
+	double distance = 0.0;
+	double angle = 0.0;
 	if (mateType == swMateDISTANCE)
 	{
 		distance = request->distance();
@@ -47,11 +48,11 @@ grpc::Status SolidWorksService::AddMate(grpc::ServerContext* context,
 		mateType == swMateCONCENTRIC && request->lock_rotation() ? VARIANT_TRUE : VARIANT_FALSE;
 
 	return m_executor.Execute(context, "AddMate", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditableAssembly(swApp, doc); !status.ok())
 			return status;
-		ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p);
+		const ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p);
 		if (!assembly)
 			return grpc::Status(grpc::StatusCode::INTERNAL, "active assembly has no IAssemblyDoc interface");
 		ATL::CComPtr<IModelDocExtension> ext;
@@ -65,7 +66,7 @@ grpc::Status SolidWorksService::AddMate(grpc::ServerContext* context,
 		MateRef refs[2];
 		for (int i = 0; i < 2; ++i)
 		{
-			grpc::Status status = ResolveMateRef(ext, assembly, ids, request->entity_persist_ids(i), mateType, refs[i]);
+			const grpc::Status status = ResolveMateRef(ext, assembly, ids, request->entity_persist_ids(i), mateType, refs[i]);
 			if (!status.ok())
 				return grpc::Status(status.error_code(),
 					"entity " + std::to_string(i + 1) + ": " + status.error_message());
@@ -133,11 +134,11 @@ grpc::Status SolidWorksService::SweepMate(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "time_budget must be 0 or more seconds");
 
 	return m_executor.Execute(context, "SweepMate", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditableAssembly(swApp, doc); !status.ok())
 			return status;
-		ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p);
+		const ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p);
 		if (!assembly)
 			return grpc::Status(grpc::StatusCode::INTERNAL, "active assembly has no IAssemblyDoc interface");
 		ATL::CComPtr<IModelDocExtension> ext;
@@ -152,11 +153,11 @@ grpc::Status SolidWorksService::SweepMate(grpc::ServerContext* context,
 		size_t index = 0;
 		if (grpc::Status status = ResolveFeatureTarget(ext, tree, ids, request->mate(), index); !status.ok())
 			return status;
-		ATL::CComPtr<IFeature> feature = tree[index].feature;
+		const ATL::CComPtr<IFeature> feature = tree[index].feature;
 		const std::string name = tree[index].name;
 		ATL::CComPtr<IDispatch> specific;
 		feature->GetSpecificFeature2(&specific);
-		ATL::CComQIPtr<IMate2> mate(specific.p);
+		const ATL::CComQIPtr<IMate2> mate(specific.p);
 		if (!mate)
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 				"\"" + name + "\" is a " + tree[index].type + " feature, not a mate");
@@ -181,7 +182,8 @@ grpc::Status SolidWorksService::SweepMate(grpc::ServerContext* context,
 			return grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks gave no dimension for \"" + name + "\"");
 		const double current = response->mate().dimension().value();
 
-		double minimum = 0.0, maximum = 0.0;
+		double minimum = 0.0;
+		double maximum = 0.0;
 		const bool limited = MateLimitsOf(feature, type, minimum, maximum);
 		if (!request->has_to() && !limited)
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
@@ -189,7 +191,7 @@ grpc::Status SolidWorksService::SweepMate(grpc::ServerContext* context,
 				"(it's at " + MateValueText(type, current) + " now)");
 		const double from = request->has_from() ? request->from() : limited ? minimum : current;
 		const double to = request->has_to() ? request->to() : maximum;
-		for (double v : { from, to })
+		for (const double v : { from, to })
 		{
 			if (v < 0.0 || (angular && v > M_PI + 1e-9))
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
@@ -212,7 +214,7 @@ grpc::Status SolidWorksService::SweepMate(grpc::ServerContext* context,
 		VARIANT_BOOL rebuilt = VARIANT_FALSE;
 		auto setValue = [&](double v, long& result) {
 			result = swSetValue_Failure;
-			HRESULT hr = dim->SetSystemValue3(v, swSetValue_UseCurrentSetting, ATL::CComVariant(), &result);
+			const HRESULT hr = dim->SetSystemValue3(v, swSetValue_UseCurrentSetting, ATL::CComVariant(), &result);
 			if (FAILED(hr))
 				return false;
 			if (result == swSetValue_Successful)
@@ -225,7 +227,7 @@ grpc::Status SolidWorksService::SweepMate(grpc::ServerContext* context,
 		double last = current;
 		bool stoppedEarly = false;
 		{
-			QuietSolves quiet(swApp, doc);
+			const QuietSolves quiet(swApp, doc);
 			std::unique_ptr<InterferenceSession> session;
 			if (grpc::Status status = StartCollisionChecks(assembly, session); !status.ok())
 				return status;
@@ -249,7 +251,7 @@ grpc::Status SolidWorksService::SweepMate(grpc::ServerContext* context,
 					stoppedEarly = true;
 					break;
 				}
-				const double v = k == steps ? to : from + (to - from) * k / steps;
+				const double v = k == steps ? to : from + ((to - from) * k / steps);
 				long result = swSetValue_Failure;
 				if (!setValue(v, result))
 				{

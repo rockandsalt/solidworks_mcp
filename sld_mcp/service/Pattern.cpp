@@ -36,7 +36,7 @@ namespace
 
 	bool IsLine(const Pick& pick)
 	{
-		ATL::CComQIPtr<ISketchSegment> segment(pick.obj.p);
+		const ATL::CComQIPtr<ISketchSegment> segment(pick.obj.p);
 		long type = -1;
 		return segment && SUCCEEDED(segment->GetType(&type)) && type == swSketchLINE;
 	}
@@ -58,9 +58,9 @@ namespace
 			return IsLine(pick) ? grpc::Status::OK : notADirection("isn't a line");
 		case Pick::Entity:
 		{
-			if (ATL::CComQIPtr<IEdge> edge(pick.obj.p); edge)
+			if (const ATL::CComQIPtr<IEdge> edge(pick.obj.p); edge)
 				return IsStraight(edge) ? grpc::Status::OK : notADirection("isn't straight");
-			ATL::CComQIPtr<IFace2> face(pick.obj.p);
+			const ATL::CComQIPtr<IFace2> face(pick.obj.p);
 			ATL::CComPtr<ISurface> surface;
 			VARIANT_BOOL planar = VARIANT_FALSE;
 			if (!face)
@@ -71,7 +71,7 @@ namespace
 		}
 		case Pick::Feature:
 		{
-			ATL::CComQIPtr<IFeature> feature(pick.obj.p);
+			const ATL::CComQIPtr<IFeature> feature(pick.obj.p);
 			const std::string type = feature ? FeatureTypeName(feature) : std::string();
 			if (type == "RefAxis" || type == "RefPlane")
 				return grpc::Status::OK;
@@ -99,18 +99,20 @@ namespace
 			return IsLine(pick) ? grpc::Status::OK : notAnAxis("isn't a line");
 		case Pick::Entity:
 		{
-			if (ATL::CComQIPtr<IEdge> edge(pick.obj.p); edge)
+			if (const ATL::CComQIPtr<IEdge> edge(pick.obj.p); edge)
 			{
 				ATL::CComPtr<ICurve> curve;
-				VARIANT_BOOL line = VARIANT_FALSE, circle = VARIANT_FALSE;
+				VARIANT_BOOL line = VARIANT_FALSE;
+				VARIANT_BOOL circle = VARIANT_FALSE;
 				if (SUCCEEDED(edge->IGetCurve(&curve)) && curve &&
 					((SUCCEEDED(curve->IsLine(&line)) && line) || (SUCCEEDED(curve->IsCircle(&circle)) && circle)))
 					return grpc::Status::OK;
 				return notAnAxis("is neither straight nor circular");
 			}
-			ATL::CComQIPtr<IFace2> face(pick.obj.p);
+			const ATL::CComQIPtr<IFace2> face(pick.obj.p);
 			ATL::CComPtr<ISurface> surface;
-			VARIANT_BOOL cylinder = VARIANT_FALSE, cone = VARIANT_FALSE;
+			VARIANT_BOOL cylinder = VARIANT_FALSE;
+			VARIANT_BOOL cone = VARIANT_FALSE;
 			if (face && SUCCEEDED(face->IGetSurface(&surface)) && surface &&
 				((SUCCEEDED(surface->IsCylinder(&cylinder)) && cylinder) || (SUCCEEDED(surface->IsCone(&cone)) && cone)))
 				return grpc::Status::OK;
@@ -118,7 +120,7 @@ namespace
 		}
 		case Pick::Feature:
 		{
-			ATL::CComQIPtr<IFeature> feature(pick.obj.p);
+			const ATL::CComQIPtr<IFeature> feature(pick.obj.p);
 			if (feature && FeatureTypeName(feature) == "RefAxis")
 				return grpc::Status::OK;
 			return notAnAxis("isn't a reference axis");
@@ -135,7 +137,7 @@ namespace
 		if (d.count() < 2 || d.count() > kMaxInstances)
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 				label + ": count must be 2 to " + std::to_string(kMaxInstances) + " (the original included)");
-		if (!(std::isfinite(d.spacing()) && d.spacing() > 0.0))
+		if (!std::isfinite(d.spacing()) || d.spacing() <= 0.0)
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, label + ": spacing must be more than 0");
 		return grpc::Status::OK;
 	}
@@ -182,9 +184,10 @@ namespace
 				return;
 			}
 			int direction = 1;  // 1 counterclockwise, -1 clockwise
-			if (ATL::CComQIPtr<ISketchArc> arc(entity); arc)
+			if (const ATL::CComQIPtr<ISketchArc> arc(entity); arc)
 				arc->GetRotationDir(&direction);
-			const Point2 s = At(item.start()), e = At(item.end());
+			const Point2 s = At(item.start());
+			const Point2 e = At(item.end());
 			for (const Eigen::Vector2d& p : ArcBoundingPoints({c.x, c.y}, r, {s.x, s.y}, {e.x, e.y}, direction < 0))
 				add({p.x(), p.y()});
 			return;
@@ -211,8 +214,9 @@ namespace
 
 	Point2 Rotate(Point2 p, Point2 c, double angle)
 	{
-		const double dx = p.x - c.x, dy = p.y - c.y;
-		return {c.x + dx * std::cos(angle) - dy * std::sin(angle), c.y + dx * std::sin(angle) + dy * std::cos(angle)};
+		const double dx = p.x - c.x;
+		const double dy = p.y - c.y;
+		return {c.x + (dx * std::cos(angle)) - (dy * std::sin(angle)), c.y + (dx * std::sin(angle)) + (dy * std::cos(angle))};
 	}
 
 	// ---- EditPattern -------------------------------------------------------
@@ -247,7 +251,7 @@ namespace
 		ATL::CComQIPtr<ILinearPatternFeatureData> linear;
 		ATL::CComQIPtr<ICircularPatternFeatureData> circular;
 
-		IDispatch* Get() const { return linear ? static_cast<IDispatch*>(linear.p) : circular.p; }
+		[[nodiscard]] IDispatch* Get() const { return linear ? static_cast<IDispatch*>(linear.p) : circular.p; }
 
 		HRESULT Access(IModelDoc2* doc) const
 		{
@@ -268,7 +272,7 @@ namespace
 	grpc::Status PatternDataOf(IFeature* feature, PatternData& data)
 	{
 		ATL::CComPtr<IDispatch> definition;
-		HRESULT hr = feature->GetDefinition(&definition);
+		const HRESULT hr = feature->GetDefinition(&definition);
 		if (FAILED(hr))
 			return ComError("IFeature::GetDefinition", hr);
 		data.linear = definition.p;
@@ -294,7 +298,8 @@ namespace
 		PersistIds ids(ext);
 		VARIANT_BOOL flag = VARIANT_FALSE;
 		ATL::CComVariant seeds;
-		ATL::CComPtr<IDispatch> axis1, axis2;
+		ATL::CComPtr<IDispatch> axis1;
+		ATL::CComPtr<IDispatch> axis2;
 		if (d.linear)
 		{
 			ILinearPatternFeatureData* l = d.linear;
@@ -351,7 +356,7 @@ namespace
 		PatternData data;
 		if (grpc::Status status = PatternDataOf(feature, data); !status.ok())
 			return status;
-		if (HRESULT hr = data.Access(doc); FAILED(hr))
+		if (const HRESULT hr = data.Access(doc); FAILED(hr))
 			return ComError("AccessSelections (pattern)", hr);
 		s = ReadPattern(ext, data);
 		data.Release();
@@ -413,7 +418,7 @@ namespace
 		if (change.ref)
 		{
 			Pick pick;
-			if (grpc::Status status = ResolvePick(doc, ext, *change.ref, pick); !status.ok())
+			if (const grpc::Status status = ResolvePick(doc, ext, *change.ref, pick); !status.ok())
 				return grpc::Status(status.error_code(), label + ": " + status.error_message() +
 					" (it must exist where the pattern is built)");
 			if (grpc::Status status = circular ? CheckPatternAxis(pick) : CheckDirection(pick, label); !status.ok())
@@ -423,7 +428,7 @@ namespace
 			obj = pick.obj;
 			return grpc::Status::OK;
 		}
-		if (grpc::Status status = ResolvePersistId(ext, change.persistId, obj); !status.ok())
+		if (const grpc::Status status = ResolvePersistId(ext, change.persistId, obj); !status.ok())
 			return grpc::Status(status.error_code(), label + ": " + status.error_message());
 		return grpc::Status::OK;
 	}
@@ -439,7 +444,7 @@ namespace
 		PatternData data;
 		if (grpc::Status status = PatternDataOf(feature, data); !status.ok())
 			return status;
-		if (HRESULT hr = data.Access(doc); FAILED(hr))
+		if (const HRESULT hr = data.Access(doc); FAILED(hr))
 			return ComError("AccessSelections (pattern)", hr);
 		const PatternSettings current = ReadPattern(ext, data);
 		auto fail = [&](grpc::Status status) {
@@ -450,7 +455,7 @@ namespace
 		ATL::CComPtr<IDispatch> axis[2];
 		for (int i = 0; i < 2; ++i)
 			if (axes[i].ref || !axes[i].persistId.empty())
-				if (grpc::Status status = ResolveAxis(doc, ext, axes[i], target.circular,
+				if (const grpc::Status status = ResolveAxis(doc, ext, axes[i], target.circular,
 						target.circular ? "axis" : i == 0 ? "direction" : "direction2", axis[i]);
 					!status.ok())
 					return fail(status);
@@ -503,6 +508,7 @@ namespace
 		if (!seeds.empty())
 		{
 			std::vector<IDispatch*> list;
+			list.reserve(seeds.size());
 			for (const auto& seed : seeds)
 				list.push_back(seed);
 			const ATL::CComVariant array = comvariant::FromDispatches(list);
@@ -513,7 +519,7 @@ namespace
 		}
 
 		VARIANT_BOOL ok = VARIANT_FALSE;
-		HRESULT hr = feature->ModifyDefinition(data.Get(), doc, nullptr, &ok);
+		const HRESULT hr = feature->ModifyDefinition(data.Get(), doc, nullptr, &ok);
 		if (FAILED(hr) || !ok)
 			data.Release();
 		if (FAILED(hr))
@@ -583,7 +589,7 @@ grpc::Status SolidWorksService::PatternFeatures(grpc::ServerContext* context,
 		if (c.count() < 2 || c.count() > kMaxInstances)
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 				"count must be 2 to " + std::to_string(kMaxInstances) + " (the original included)");
-		if (!(std::isfinite(c.angle()) && c.angle() > 0.0 && c.angle() <= 2 * M_PI + 1e-9))
+		if (!std::isfinite(c.angle()) || c.angle() <= 0.0 || c.angle() > (2 * M_PI) + 1e-9)
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 				"the angle must be more than 0 and at most 360 degrees");
 	}
@@ -604,7 +610,7 @@ grpc::Status SolidWorksService::PatternFeatures(grpc::ServerContext* context,
 	}
 
 	return m_executor.Execute(context, "PatternFeatures", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -757,7 +763,7 @@ grpc::Status SolidWorksService::PatternSketchEntities(grpc::ServerContext* conte
 		if (round.count() < 2 || round.count() > kMaxInstances)
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 				"count must be 2 to " + std::to_string(kMaxInstances) + " (the originals included)");
-		if (!(std::isfinite(round.spacing()) && round.spacing() != 0.0 && std::abs(round.spacing()) <= 2 * M_PI))
+		if (!std::isfinite(round.spacing()) || round.spacing() == 0.0 || std::abs(round.spacing()) > 2 * M_PI)
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 				"the angle between instances must not be 0, nor more than 360 degrees");
 	}
@@ -769,9 +775,9 @@ grpc::Status SolidWorksService::PatternSketchEntities(grpc::ServerContext* conte
 		if (linear.count() < 1 || linear.count2() < 0 || instances < 2 || instances > kMaxInstances)
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 				"the pattern needs 2 to " + std::to_string(kMaxInstances) + " instances (the originals included)");
-		if (!(std::isfinite(linear.spacing()) && linear.spacing() > 0.0) && linear.count() > 1)
+		if ((!std::isfinite(linear.spacing()) || linear.spacing() <= 0.0) && linear.count() > 1)
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "spacing must be more than 0");
-		if (!(std::isfinite(linear.spacing2()) && linear.spacing2() > 0.0) && linear.count2() > 1)
+		if ((!std::isfinite(linear.spacing2()) || linear.spacing2() <= 0.0) && linear.count2() > 1)
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "spacing2 must be more than 0");
 		if (!std::isfinite(linear.angle()) || !std::isfinite(linear.angle2()))
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "the directions' angles must be numbers");
@@ -779,7 +785,7 @@ grpc::Status SolidWorksService::PatternSketchEntities(grpc::ServerContext* conte
 	auto where = [](int i) { return "entity " + std::to_string(i + 1); };
 
 	return m_executor.Execute(context, "PatternSketchEntities", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -810,15 +816,18 @@ grpc::Status SolidWorksService::PatternSketchEntities(grpc::ServerContext* conte
 		if (grpc::Status status = SketchOf(sketchFeature, sketch); !status.ok())
 			return status;
 		bool anyPoints = false;
-		Point2 lo, hi, probe;
-		bool anyBox = false, haveProbe = false;
+		Point2 lo;
+		Point2 hi;
+		Point2 probe;
+		bool anyBox = false;
+		bool haveProbe = false;
 		{
 			SketchItems items;
 			items.Load(sketch);
 			for (int i = 0; i < count; ++i)
 			{
 				const auto& ref = request->items(i);
-				ATL::CComPtr<IDispatch> entity = items.Find(ref);
+				const ATL::CComPtr<IDispatch> entity = items.Find(ref);
 				if (!entity)
 					return grpc::Status(grpc::StatusCode::NOT_FOUND,
 						where(i) + " isn't in sketch \"" + sketchName + "\" any more (deleted or merged?) -- inspect "
@@ -857,7 +866,7 @@ grpc::Status SolidWorksService::PatternSketchEntities(grpc::ServerContext* conte
 			return status;
 
 		std::set<SketchItemKey> added;
-		const grpc::Status failure = [&]() -> grpc::Status {
+		grpc::Status failure = [&]() -> grpc::Status {
 			SketchItems open;
 			open.Load(openSketch);
 			const std::set<SketchItemKey> before = SketchKeys(open);
@@ -920,9 +929,9 @@ grpc::Status SolidWorksService::PatternSketchEntities(grpc::ServerContext* conte
 					if (added.count(SketchKeyOf(e)))
 					{
 						VARIANT_BOOL selected = VARIANT_FALSE;
-						if (ATL::CComQIPtr<ISketchSegment> segment(e.obj.p); segment)
+						if (const ATL::CComQIPtr<ISketchSegment> segment(e.obj.p); segment)
 							segment->Select4(VARIANT_TRUE, nullptr, &selected);
-						else if (ATL::CComQIPtr<ISketchPoint> point(e.obj.p); point)
+						else if (const ATL::CComQIPtr<ISketchPoint> point(e.obj.p); point)
 							point->Select4(VARIANT_TRUE, nullptr, &selected);
 					}
 				doc->EditDelete();
@@ -969,7 +978,7 @@ grpc::Status SolidWorksService::EditPattern(grpc::ServerContext* context,
 	if (request->has_count() && !countOk(request->count()))
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 			"count must be 2 to " + std::to_string(kMaxInstances) + " (the original included)");
-	if (request->has_count2() && !(request->count2() == 1 || countOk(request->count2())))
+	if (request->has_count2() && request->count2() != 1 && !countOk(request->count2()))
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 			"count2 must be 2 to " + std::to_string(kMaxInstances) + ", or 1 to remove the second direction");
 	if ((request->has_spacing() && !spacingOk(request->spacing())) ||
@@ -985,7 +994,7 @@ grpc::Status SolidWorksService::EditPattern(grpc::ServerContext* context,
 		request->has_equal_spacing() || newAxis || side2Change || request->features_size() > 0;
 
 	return m_executor.Execute(context, "EditPattern", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -1023,7 +1032,7 @@ grpc::Status SolidWorksService::EditPattern(grpc::ServerContext* context,
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 					"\"" + name + "\" is a circular pattern: give its spacing as an angle (angle_deg for the total, "
 					"spacing_deg between neighbours)");
-			if (request->has_spacing() && request->spacing() > 2 * M_PI + 1e-9)
+			if (request->has_spacing() && request->spacing() > (2 * M_PI) + 1e-9)
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "the angle must be at most 360 degrees");
 			if (request->has_equal_spacing())
 				target.equal = request->equal_spacing();
@@ -1064,7 +1073,7 @@ grpc::Status SolidWorksService::EditPattern(grpc::ServerContext* context,
 		if (static_cast<long long>(side1.count) * (target.hasSide2 ? side2.count : 1) > kMaxInstances)
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 				"at most " + std::to_string(kMaxInstances) + " instances in all");
-		if (target.circular && !target.equal && side1.spacing * (side1.count - 1) >= 2 * M_PI - 1e-9)
+		if (target.circular && !target.equal && side1.spacing * (side1.count - 1) >= (2 * M_PI) - 1e-9)
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 				std::to_string(side1.count) + " instances " + std::to_string(Degrees(side1.spacing)) +
 				" degrees apart don't fit in one turn");

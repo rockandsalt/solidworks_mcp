@@ -35,13 +35,15 @@ namespace
 
 		// IFace2::Normal accounts for the face's sense, so it points out of
 		// the material; PlaneParams is [normal, root point].
-		ATL::CComVariant normal, params;
-		std::vector<double> n, p;
+		ATL::CComVariant normal;
+		ATL::CComVariant params;
+		std::vector<double> n;
+		std::vector<double> p;
 		if (FAILED(face->get_Normal(&normal)) || (n = comvariant::ToDoubles(normal)).size() < 3 ||
 			FAILED(surface->get_PlaneParams(&params)) || (p = comvariant::ToDoubles(params)).size() < 6)
 			return grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks didn't report the face's plane");
-		const double len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-		if (!(std::isfinite(len) && len > 0.0))
+		const double len = std::sqrt((n[0] * n[0]) + (n[1] * n[1]) + (n[2] * n[2]));
+		if (!std::isfinite(len) || len <= 0.0)
 			return grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks reported a zero normal for the face");
 		for (int i = 0; i < 3; ++i)
 		{
@@ -56,15 +58,15 @@ namespace
 		double distance = 0.0;
 		for (int i = 0; i < 3; ++i)
 			distance += (in[i] - plane.origin[i]) * plane.normal[i];
-		return {in[0] - distance * plane.normal[0], in[1] - distance * plane.normal[1],
-			in[2] - distance * plane.normal[2]};
+		return {in[0] - (distance * plane.normal[0]), in[1] - (distance * plane.normal[1]),
+			in[2] - (distance * plane.normal[2])};
 	}
 
 	// "(10, 20, 5) mm" for error messages; `p` in meters.
 	std::string PointText(const std::array<double, 3>& p)
 	{
 		char text[96];
-		std::snprintf(text, sizeof(text), "(%g, %g, %g) mm", p[0] * 1000.0, p[1] * 1000.0, p[2] * 1000.0);
+		(void)std::snprintf(text, sizeof(text), "(%g, %g, %g) mm", p[0] * 1000.0, p[1] * 1000.0, p[2] * 1000.0);
 		return text;
 	}
 
@@ -86,13 +88,14 @@ namespace
 				(typeName == L"ProfileFeature" || typeName == L"3DProfileFeature") &&
 				SketchOf(sub, candidate).ok())
 			{
-				ATL::CComVariant segments, points;
+				ATL::CComVariant segments;
+				ATL::CComVariant points;
 				candidate->GetSketchSegments(&segments);
 				candidate->GetSketchPoints2(&points);
 				size_t realSegments = 0;
 				for (const auto& disp : comvariant::ToDispatches(segments))
 				{
-					ATL::CComQIPtr<ISketchSegment> segment(disp.p);
+					const ATL::CComQIPtr<ISketchSegment> segment(disp.p);
 					VARIANT_BOOL construction = VARIANT_FALSE;
 					if (segment && SUCCEEDED(segment->get_ConstructionGeometry(&construction)) && !construction)
 						++realSegments;
@@ -210,7 +213,7 @@ namespace
 		for (const auto& location : request.locations())
 			if (!IsFinite(location))
 				return Invalid("hole locations must be finite");
-		if (!request.through_all() && !(std::isfinite(request.depth()) && request.depth() > 0.0))
+		if (!request.through_all() && (!std::isfinite(request.depth()) || request.depth() <= 0.0))
 			return Invalid("depth must be positive (or set through_all)");
 		for (const auto& [has, value] : {
 				std::pair{request.has_diameter(), request.diameter()},
@@ -218,11 +221,11 @@ namespace
 				std::pair{request.has_counterbore_depth(), request.counterbore_depth()},
 				std::pair{request.has_countersink_diameter(), request.countersink_diameter()},
 				std::pair{request.has_thread_depth(), request.thread_depth()}})
-			if (has && !(std::isfinite(value) && value > 0.0))
+			if (has && (!std::isfinite(value) || value <= 0.0))
 				return Invalid("hole dimensions must be positive");
 		if (request.has_countersink_angle() &&
-			!(std::isfinite(request.countersink_angle()) && request.countersink_angle() > 0.0 &&
-				request.countersink_angle() < M_PI))
+			(!std::isfinite(request.countersink_angle()) || request.countersink_angle() <= 0.0 ||
+				request.countersink_angle() >= M_PI))
 			return Invalid("the countersink angle must be between 0 and 180 degrees");
 		return grpc::Status::OK;
 	}
@@ -245,7 +248,7 @@ namespace
 		case sld_mcp::v1::SCREW_FIT_LOOSE:  fit = swScrewClearanceLoose; break;
 		default: break;
 		}
-		std::array<double, 12> values;
+		std::array<double, 12> values{};
 		values.fill(-1.0);
 		switch (genericType)
 		{
@@ -276,6 +279,8 @@ namespace
 			// thread type, thread end condition, ...
 			values[0] = OrStandard(request.has_thread_depth(), request.thread_depth());
 			values[6] = request.cosmetic_thread() ? static_cast<double>(swCosmeticThreadWithCallout) : -1.0;
+			break;
+		default:
 			break;
 		}
 		return values;
@@ -319,7 +324,7 @@ namespace
 		}
 
 		// What to check when SolidWorks makes no hole.
-		std::string BadHoleHint() const
+		[[nodiscard]] std::string BadHoleHint() const
 		{
 			return "check that size \"" + m_request.size() + "\" exists for that standard and fastener type "
 				"(written as the Hole Wizard lists it, e.g. \"M5\" or \"#10\"), and that the holes go into "
@@ -380,8 +385,9 @@ namespace
 		for (const auto& point : SketchPoints(sketch))
 		{
 			bool isPoint = false;
-			long long id0 = 0, id1 = 0;
-			ATL::CComQIPtr<ISketchPoint> sketchPoint(point.p);
+			long long id0 = 0;
+			long long id1 = 0;
+			const ATL::CComQIPtr<ISketchPoint> sketchPoint(point.p);
 			if (sketchPoint && SketchEntityId(point, isPoint, id0, id1) && !notCenters.count({id0, id1}))
 				centers.push_back(sketchPoint);
 		}
@@ -474,19 +480,19 @@ namespace
 		{
 		}
 
-		bool SelectAt(const Point3& p, bool append) const
+		[[nodiscard]] bool SelectAt(const Point3& p, bool append) const
 		{
 			const double* n = m_plane.normal;
 			VARIANT_BOOL selected = VARIANT_FALSE;
 			const HRESULT hr = m_ext->SelectByRay(
-				p[0] + n[0] * kHoleRayLift, p[1] + n[1] * kHoleRayLift, p[2] + n[2] * kHoleRayLift,
+				p[0] + (n[0] * kHoleRayLift), p[1] + (n[1] * kHoleRayLift), p[2] + (n[2] * kHoleRayLift),
 				-n[0], -n[1], -n[2], kHoleRayRadius, swSelFACES, append ? VARIANT_TRUE : VARIANT_FALSE, 0,
 				swSelectOptionDefault, &selected);
 			return SUCCEEDED(hr) && selected;
 		}
 
 		// Selects the first `n` points; returns how many selections stuck.
-		size_t SelectFirst(const std::vector<Point3>& points, size_t n) const
+		[[nodiscard]] size_t SelectFirst(const std::vector<Point3>& points, size_t n) const
 		{
 			m_doc->ClearSelection2(VARIANT_TRUE);
 			for (size_t i = 0; i < n; ++i)
@@ -496,7 +502,7 @@ namespace
 		}
 
 		// What a ray at `p` selects; null unless it's exactly one thing.
-		ATL::CComPtr<IDispatch> HitAt(const Point3& p) const
+		[[nodiscard]] ATL::CComPtr<IDispatch> HitAt(const Point3& p) const
 		{
 			m_doc->ClearSelection2(VARIANT_TRUE);
 			ATL::CComPtr<IDispatch> hit;
@@ -506,7 +512,7 @@ namespace
 		}
 
 	private:
-		long SelectedCount() const
+		[[nodiscard]] long SelectedCount() const
 		{
 			long count = 0;
 			m_selections->GetSelectedObjectCount2(-1, &count);
@@ -677,7 +683,7 @@ namespace
 		ATL::CComPtr<IDispatch> faceObj;
 		if (grpc::Status status = ResolvePersistId(ext, request.face_persist_id(), faceObj); !status.ok())
 			return status;
-		ATL::CComQIPtr<IFace2> face(faceObj.p);
+		const ATL::CComQIPtr<IFace2> face(faceObj.p);
 		if (!face)
 			return Invalid("that ID isn't a face -- the Hole Wizard needs a planar face");
 		FacePlane plane;
@@ -767,7 +773,7 @@ grpc::Status SolidWorksService::HoleWizard(grpc::ServerContext* context,
 		return status;
 
 	return m_executor.Execute(context, "HoleWizard", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -789,7 +795,7 @@ grpc::Status SolidWorksService::HoleWizard(grpc::ServerContext* context,
 
 		const HoleWizardCall wizard(featureManager, *request, genericType);
 		HoleResult result;
-		const grpc::Status status = request->sketch_name().empty()
+		grpc::Status status = request->sketch_name().empty()
 			? HolesOnFace(doc, ext, wizard, space, *request, result)
 			: HolesFromSketch(doc, ext, wizard, request->sketch_name(), result);
 		if (!status.ok())

@@ -56,7 +56,7 @@ namespace
 		Eigen::Vector2d position = Eigen::Vector2d::Zero();
 		double scale = 1.0;
 
-		Eigen::Vector2d Point(const sld_mcp::v1::Vec3& sheet) const
+		[[nodiscard]] Eigen::Vector2d Point(const sld_mcp::v1::Vec3& sheet) const
 		{
 			return (Eigen::Vector2d(sheet.x(), sheet.y()) - position) / scale;
 		}
@@ -100,7 +100,7 @@ namespace
 		ViewSketchScope(const ViewSketchScope&) = delete;
 		ViewSketchScope& operator=(const ViewSketchScope&) = delete;
 
-		ISketchManager* Sketches() const { return m_sketches; }
+		[[nodiscard]] ISketchManager* Sketches() const { return m_sketches; }
 
 		// Deletes what was drawn, when nothing was made from it.
 		void DeleteDrawn(const std::vector<ATL::CComPtr<ISketchSegment>>& segments)
@@ -136,7 +136,8 @@ namespace
 		ViewSketch sketch;
 		if (grpc::Status status = ReadViewSketch(call.view, sketch); !status.ok())
 			return status;
-		const Eigen::Vector2d start = sketch.Point(spec.start()), end = sketch.Point(spec.end());
+		const Eigen::Vector2d start = sketch.Point(spec.start());
+		const Eigen::Vector2d end = sketch.Point(spec.end());
 		ViewSketchScope scope(call);
 		ATL::CComPtr<ISketchSegment> line;
 		if (!scope.Sketches() ||
@@ -144,8 +145,8 @@ namespace
 			return Refused("SolidWorks wouldn't draw the section line in " + ViewName(call.view));
 		const long options = spec.surface_only() ? swCreateSectionView_DisplaySurfaceCut : 0;
 		// No components left out; an empty VARIANT here is not what it takes.
-		ATL::CComVariant excluded(static_cast<IDispatch*>(nullptr));
-		HRESULT hr = call.drawing->CreateSectionViewAt5(request.position().x(), request.position().y(), 0.0,
+		const ATL::CComVariant excluded(static_cast<IDispatch*>(nullptr));
+		const HRESULT hr = call.drawing->CreateSectionViewAt5(request.position().x(), request.position().y(), 0.0,
 			FromUtf8(request.label()), options, excluded, spec.depth(), &made);
 		if (FAILED(hr) || !made)
 		{
@@ -170,11 +171,11 @@ namespace
 			!circle)
 			return Refused("SolidWorks wouldn't draw the detail circle in " + ViewName(call.view));
 		ATL::CComPtr<IDispatch> disp;
-		HRESULT hr = call.drawing->CreateDetailViewAt4(request.position().x(), request.position().y(), 0.0, spec.style(),
+		const HRESULT hr = call.drawing->CreateDetailViewAt4(request.position().x(), request.position().y(), 0.0, spec.style(),
 			spec.scale().numerator(), spec.scale().denominator(), FromUtf8(request.label()), swDetCircleCIRCLE,
 			spec.full_outline() ? VARIANT_TRUE : VARIANT_FALSE, spec.jagged_outline() ? VARIANT_TRUE : VARIANT_FALSE,
 			spec.no_outline() ? VARIANT_TRUE : VARIANT_FALSE, kShapeIntensity, &disp);
-		ATL::CComQIPtr<IView> view(disp.p);
+		const ATL::CComQIPtr<IView> view(disp.p);
 		if (FAILED(hr) || !view)
 		{
 			scope.DeleteDrawn({ circle });
@@ -213,11 +214,11 @@ namespace
 		if (!SelectViewEntity(call.view, edge))
 			return Refused("SolidWorks wouldn't select that edge");
 		ATL::CComPtr<IDispatch> disp;
-		HRESULT hr = call.drawing->CreateAuxiliaryViewAt2(request.position().x(), request.position().y(), 0.0, VARIANT_FALSE,
+		const HRESULT hr = call.drawing->CreateAuxiliaryViewAt2(request.position().x(), request.position().y(), 0.0, VARIANT_FALSE,
 			FromUtf8(request.label()), VARIANT_TRUE, spec.flip() ? VARIANT_TRUE : VARIANT_FALSE, &disp);
 		if (FAILED(hr))
 			return ComError("IDrawingDoc::CreateAuxiliaryViewAt2", hr);
-		ATL::CComQIPtr<IView> view(disp.p);
+		const ATL::CComQIPtr<IView> view(disp.p);
 		if (!view)
 			return Refused("SolidWorks didn't make an auxiliary view from that edge: it takes a straight edge at an "
 				"angle the view can look square onto");
@@ -229,7 +230,7 @@ namespace
 	{
 		if (!SelectDrawingView(call.doc, call.ext, request.view_name()))
 			return Refused("SolidWorks wouldn't select " + request.view_name());
-		HRESULT hr = call.drawing->CreateUnfoldedViewAt3(request.position().x(), request.position().y(), 0.0, VARIANT_FALSE, &made);
+		const HRESULT hr = call.drawing->CreateUnfoldedViewAt3(request.position().x(), request.position().y(), 0.0, VARIANT_FALSE, &made);
 		if (FAILED(hr))
 			return ComError("IDrawingDoc::CreateUnfoldedViewAt3", hr);
 		if (!made)
@@ -279,7 +280,7 @@ namespace
 			return out;
 		for (const auto& item : comvariant::ToDispatches(segments))
 		{
-			ATL::CComQIPtr<ISketchSegment> segment(item.p);
+			const ATL::CComQIPtr<ISketchSegment> segment(item.p);
 			if (!segment)
 				continue;
 			long type = 0;
@@ -341,18 +342,19 @@ namespace
 		}
 		else
 		{
-			const Eigen::Vector2d a = sketch.Point(spec.corner1()), b = sketch.Point(spec.corner2());
+			const Eigen::Vector2d a = sketch.Point(spec.corner1());
+			const Eigen::Vector2d b = sketch.Point(spec.corner2());
 			ATL::CComVariant lines;
 			if (FAILED(scope.Sketches()->CreateCornerRectangle(a.x(), a.y(), 0.0, b.x(), b.y(), 0.0, &lines)))
 				return Refused("SolidWorks wouldn't draw the crop rectangle in " + name);
 			for (const auto& line : comvariant::ToDispatches(lines))
-				if (ATL::CComQIPtr<ISketchSegment> segment(line.p); segment)
-					drawn.push_back(ATL::CComPtr<ISketchSegment>(segment));
+				if (const ATL::CComQIPtr<ISketchSegment> segment(line.p); segment)
+					drawn.emplace_back(segment);
 			if (drawn.empty())
 				return Refused("SolidWorks wouldn't draw the crop rectangle in " + name);
 		}
 		long result = swCropViewErrors_Unknown;
-		HRESULT hr = call.view->Crop2(spec.jagged_outline() ? VARIANT_TRUE : VARIANT_FALSE,
+		const HRESULT hr = call.view->Crop2(spec.jagged_outline() ? VARIANT_TRUE : VARIANT_FALSE,
 			spec.no_outline() ? VARIANT_TRUE : VARIANT_FALSE, kShapeIntensity, &result);
 		if (FAILED(hr) || result != swCropViewErrors_NoError || !IsCropped(call.view))
 		{
@@ -392,9 +394,9 @@ namespace
 		{
 			const double origin = b.along_x() ? sketch.position.x() : sketch.position.y();
 			ATL::CComPtr<IDispatch> disp;
-			HRESULT hr = call.view->InsertBreak3(b.along_x() ? swBreakLineVertical : swBreakLineHorizontal, b.from() - origin,
+			const HRESULT hr = call.view->InsertBreak3(b.along_x() ? swBreakLineVertical : swBreakLineHorizontal, b.from() - origin,
 				b.to() - origin, spec.style(), kShapeIntensity, VARIANT_FALSE, &disp);
-			ATL::CComQIPtr<IBreakLine> line(disp.p);
+			const ATL::CComQIPtr<IBreakLine> line(disp.p);
 			if (FAILED(hr) || !line)
 			{
 				DeleteBreakLines(call, inserted);
@@ -408,7 +410,7 @@ namespace
 			DeleteBreakLines(call, inserted);
 			return Refused("SolidWorks wouldn't select " + name);
 		}
-		HRESULT hr = call.drawing->BreakView();
+		const HRESULT hr = call.drawing->BreakView();
 		if (FAILED(hr) || !IsBroken(call.view))
 		{
 			DeleteBreakLines(call, inserted);
@@ -430,7 +432,7 @@ namespace
 		// Break lines stay after UnBreakView, ready to break it again.
 		if (!SelectDrawingView(call.doc, call.ext, name))
 			return Refused("SolidWorks wouldn't select " + name);
-		HRESULT hr = call.drawing->UnBreakView();
+		const HRESULT hr = call.drawing->UnBreakView();
 		if (FAILED(hr))
 			return ComError("IDrawingDoc::UnBreakView", hr);
 		if (IsBroken(call.view))
@@ -451,7 +453,7 @@ grpc::Status SolidWorksService::DeriveDrawingView(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "say where the view goes");
 
 	return m_executor.Execute(context, "DeriveDrawingView", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ViewCall call;
 		call.swApp = swApp;
 		if (grpc::Status status = OpenViewCall(request->view_name(), call); !status.ok())
@@ -521,7 +523,7 @@ grpc::Status SolidWorksService::ShapeDrawingView(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "say what to do to the view");
 
 	return m_executor.Execute(context, "ShapeDrawingView", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ViewCall call;
 		call.swApp = swApp;
 		if (grpc::Status status = OpenViewCall(request->view_name(), call); !status.ok())

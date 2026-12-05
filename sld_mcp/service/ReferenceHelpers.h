@@ -54,7 +54,7 @@ namespace sld_mcp::service
 			long mark, const std::string& label);
 
 		// "face, sketch line of Sketch2" for messages.
-		std::string Describe() const;
+		[[nodiscard]] std::string Describe() const;
 
 		// Clears the selection, then selects every pick with its mark.
 		grpc::Status Select(IModelDoc2* doc, IModelDocExtension* ext) const;

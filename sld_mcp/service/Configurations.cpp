@@ -24,8 +24,8 @@ namespace
 		if (FAILED(assembly->GetComponents(VARIANT_TRUE, &all)))
 			return out;
 		for (const auto& disp : comvariant::ToDispatches(all))
-			if (ATL::CComQIPtr<IComponent2> component(disp.p); component)
-				out.push_back(ATL::CComPtr<IComponent2>(component));
+			if (const ATL::CComQIPtr<IComponent2> component(disp.p); component)
+				out.emplace_back(component);
 		return out;
 	}
 
@@ -37,7 +37,7 @@ namespace
 		if (FAILED(feature->IsSuppressed2(swSpecifyConfiguration, ToBstrArray(names), &states)))
 			return {};
 		std::vector<bool> out;
-		for (long long state : comvariant::ToInt64s(states))
+		for (const long long state : comvariant::ToInt64s(states))
 			out.push_back(state != 0);
 		if (out.size() != names.size())
 			out.clear();
@@ -65,7 +65,7 @@ namespace
 			ATL::CComPtr<IDispatch> disp;
 			ATL::CComBSTR description;
 			if (SUCCEEDED(doc->GetConfigurationByName(FromUtf8(configs.names[i]), &disp)) && disp)
-				if (ATL::CComQIPtr<IConfiguration> config(disp.p); config)
+				if (const ATL::CComQIPtr<IConfiguration> config(disp.p); config)
 				{
 					if (SUCCEEDED(config->get_Description(&description)))
 						info->set_description(ToUtf8(description));
@@ -77,7 +77,7 @@ namespace
 					if (SUCCEEDED(config->GetRootComponent3(VARIANT_TRUE, &root)) && root &&
 						SUCCEEDED(root->GetChildren(&children)))
 						for (const auto& child : comvariant::ToDispatches(children))
-							if (ATL::CComQIPtr<IComponent2> component(child.p); component && IsSuppressed(component))
+							if (const ATL::CComQIPtr<IComponent2> component(child.p); component && IsSuppressed(component))
 								info->add_suppressed_components(ComponentName(component));
 				}
 		}
@@ -110,7 +110,7 @@ namespace
 				sld_mcp::v1::ConfiguredDimension* out = response->add_dimensions();
 				out->set_name(ToUtf8(name));
 				out->set_angle(type == swDimensionParamTypeDoubleAngular);
-				for (double v : values)
+				for (const double v : values)
 					out->add_values(v);
 			}
 		}
@@ -143,7 +143,7 @@ namespace
 		else
 		{
 			ATL::CComPtr<IDispatch> disp;
-			HRESULT hr = doc->AddConfiguration3(FromUtf8(create.name()), ATL::CComBSTR(L""), ATL::CComBSTR(L""), 0, &disp);
+			const HRESULT hr = doc->AddConfiguration3(FromUtf8(create.name()), ATL::CComBSTR(L""), ATL::CComBSTR(L""), 0, &disp);
 			if (FAILED(hr))
 				return ComError("IModelDoc2::AddConfiguration3", hr);
 			made = ATL::CComQIPtr<IConfiguration>(disp.p);
@@ -165,7 +165,7 @@ namespace
 		if (name == configs.active)
 			return grpc::Status::OK;
 		VARIANT_BOOL shown = VARIANT_FALSE;
-		HRESULT hr = doc->ShowConfiguration2(FromUtf8(name), &shown);
+		const HRESULT hr = doc->ShowConfiguration2(FromUtf8(name), &shown);
 		if (FAILED(hr))
 			return ComError("IModelDoc2::ShowConfiguration2", hr);
 		if (!shown)
@@ -187,7 +187,7 @@ namespace
 				"\"" + name + "\" is the active configuration -- activate another one first" +
 				(configs.names.size() < 2 ? std::string(" (create one: a document keeps at least one)") : ""));
 		VARIANT_BOOL deleted = VARIANT_FALSE;
-		HRESULT hr = doc->DeleteConfiguration2(FromUtf8(name), &deleted);
+		const HRESULT hr = doc->DeleteConfiguration2(FromUtf8(name), &deleted);
 		if (FAILED(hr))
 			return ComError("IModelDoc2::DeleteConfiguration2", hr);
 		if (!deleted)
@@ -260,7 +260,7 @@ namespace
 		grpc::Status resolved = ResolvePersistId(ext, target.persist_id(), obj);
 		if (resolved.ok())
 		{
-			if (ATL::CComQIPtr<IComponent2> component(obj.p); component)
+			if (const ATL::CComQIPtr<IComponent2> component(obj.p); component)
 				return TopLevelComponentItem(component, out);
 			if (!ATL::CComQIPtr<IFeature>(obj.p))
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
@@ -339,7 +339,7 @@ grpc::Status SolidWorksService::SetSuppression(grpc::ServerContext* context,
 			"at most " + std::to_string(kMaxItems) + " per call");
 
 	return m_executor.Execute(context, "SetSuppression", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		long docType = swDocNONE;
 		if (grpc::Status status = GetActiveModel(swApp, doc, docType); !status.ok())
@@ -366,7 +366,7 @@ grpc::Status SolidWorksService::SetSuppression(grpc::ServerContext* context,
 		for (int i = 0; i < request->items_size(); ++i)
 		{
 			Item item;
-			if (grpc::Status status = ResolveItem(ext, assembly, tree, ids, request->items(i), item); !status.ok())
+			if (const grpc::Status status = ResolveItem(ext, assembly, tree, ids, request->items(i), item); !status.ok())
 				return grpc::Status(status.error_code(), "item " + std::to_string(i + 1) + ": " + status.error_message());
 			if (std::none_of(items.begin(), items.end(), [&](const Item& o) { return o.name == item.name; }))
 				items.push_back(std::move(item));
@@ -456,7 +456,8 @@ grpc::Status SolidWorksService::SetSuppression(grpc::ServerContext* context,
 		VARIANT_BOOL rebuilt = VARIANT_FALSE;
 		doc->EditRebuild3(&rebuilt);
 
-		bool anyChanged = false, anyRefused = false;
+		bool anyChanged = false;
+		bool anyRefused = false;
 		for (const Item& item : items)
 		{
 			const sld_mcp::v1::SuppressionChange& change = changes[item.name];

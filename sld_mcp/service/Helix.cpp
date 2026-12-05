@@ -14,7 +14,9 @@ namespace
 	// it uses are there.
 	grpc::Status HelixDefinedBy(const sld_mcp::v1::CreateHelixRequest& request, long& definedBy)
 	{
-		bool needHeight = false, needPitch = false, needRevolutions = false;
+		bool needHeight = false;
+		bool needPitch = false;
+		bool needRevolutions = false;
 		switch (request.definition())
 		{
 		case sld_mcp::v1::HELIX_DEFINITION_PITCH_AND_REVOLUTIONS:
@@ -54,7 +56,8 @@ namespace
 			return status;
 		SketchItems items;
 		items.Load(sketch);
-		int circles = 0, others = 0;
+		int circles = 0;
+		int others = 0;
 		for (const auto& e : items.All())
 		{
 			sld_mcp::v1::SketchItem item;
@@ -83,7 +86,7 @@ namespace
 		ATL::CComPtr<IDispatch> specific;
 		if (FAILED(helix->GetSpecificFeature2(&specific)))
 			return;
-		ATL::CComQIPtr<IReferenceCurve> curve(specific.p);
+		const ATL::CComQIPtr<IReferenceCurve> curve(specific.p);
 		ATL::CComPtr<IEdge> edge;
 		if (!curve || FAILED(curve->IGetFirstSegment(&edge)) || !edge)
 			return;
@@ -94,7 +97,7 @@ namespace
 		const std::vector<double> c = comvariant::ToDoubles(params);
 		if (c.size() < 8)
 			return;
-		SetVec3(response->mutable_start(), &c[0]);
+		SetVec3(response->mutable_start(), c.data());
 		SetVec3(response->mutable_end(), &c[3]);
 		ATL::CComPtr<ICurve> geometry;
 		double length = 0.0;
@@ -115,13 +118,13 @@ grpc::Status SolidWorksService::CreateHelix(grpc::ServerContext* context,
 	const bool tapered = taper != 0.0;
 	if (!std::isfinite(request->start_angle()))
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "start angle must be a number");
-	if (tapered && !(std::isfinite(taper) && taper > 0.0 && taper < M_PI_2))
+	if (tapered && (!std::isfinite(taper) || taper <= 0.0 || taper >= M_PI_2))
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "a taper angle must be between 0 and 90 degrees");
 	if (tapered && definedBy == swHelixDefinedBySpiral)
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "a spiral can't be tapered");
 
 	return m_executor.Execute(context, "CreateHelix", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -203,7 +206,7 @@ grpc::Status SolidWorksService::CreateHelix(grpc::ServerContext* context,
 		response->set_radius(circle.radius());
 		ATL::CComPtr<IDispatch> definition;
 		if (SUCCEEDED(helix->GetDefinition(&definition)))
-			if (ATL::CComQIPtr<IHelixFeatureData> data(definition.p); data)
+			if (const ATL::CComQIPtr<IHelixFeatureData> data(definition.p); data)
 			{
 				double value = 0.0;
 				if (SUCCEEDED(data->get_Height(&value)))

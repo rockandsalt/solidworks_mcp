@@ -31,7 +31,7 @@ namespace
 			ATL::CComPtr<IDispatch> obj;
 			if (grpc::Status status = ResolvePersistId(ext, ref.model_persist_id(), obj); !status.ok())
 				return status;
-			if (ATL::CComQIPtr<IComponent2> component(obj.p); component)
+			if (const ATL::CComQIPtr<IComponent2> component(obj.p); component)
 			{
 				out.component = component;
 				out.pick.obj = obj;
@@ -62,10 +62,10 @@ namespace
 
 	std::string BodyOrComponentName(IDispatch* obj)
 	{
-		if (ATL::CComQIPtr<IComponent2> component(obj); component)
+		if (const ATL::CComQIPtr<IComponent2> component(obj); component)
 			return ComponentName(component);
 		ATL::CComBSTR name;
-		if (ATL::CComQIPtr<IBody2> body(obj); body)
+		if (const ATL::CComQIPtr<IBody2> body(obj); body)
 			body->get_Name(&name);
 		return ToUtf8(name);
 	}
@@ -84,7 +84,7 @@ namespace
 		ATL::CComPtr<IDispatch> disp;
 		ATL::CComBSTR name;
 		if (SUCCEEDED(doc->GetActiveConfiguration(&disp)) && disp)
-			if (ATL::CComQIPtr<IConfiguration> config(disp.p); config)
+			if (const ATL::CComQIPtr<IConfiguration> config(disp.p); config)
 				config->get_Name(&name);
 		return ToUtf8(name);
 	}
@@ -95,7 +95,7 @@ grpc::Status SolidWorksService::Measure(grpc::ServerContext* context,
 	sld_mcp::v1::MeasureResponse* response)
 {
 	return m_executor.Execute(context, "Measure", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		long docType = swDocNONE;
 		if (grpc::Status status = GetMeasuredModel(swApp, doc, docType); !status.ok())
@@ -109,7 +109,7 @@ grpc::Status SolidWorksService::Measure(grpc::ServerContext* context,
 		std::vector<Measured> measured(request->entities_size());
 		for (int i = 0; i < request->entities_size(); ++i)
 		{
-			if (grpc::Status status = ResolveMeasured(doc, ext, request->entities(i), measured[i]); !status.ok())
+			if (const grpc::Status status = ResolveMeasured(doc, ext, request->entities(i), measured[i]); !status.ok())
 				return grpc::Status(status.error_code(), "entity " + std::to_string(i + 1) + ": " + status.error_message());
 			response->add_measured(measured[i].pick.what);
 		}
@@ -187,12 +187,14 @@ grpc::Status SolidWorksService::Measure(grpc::ServerContext* context,
 
 		if (measured.size() == 2 && measured[0].pick.obj && measured[1].pick.obj)
 		{
-			ATL::CComVariant p1, p2;
+			ATL::CComVariant p1;
+			ATL::CComVariant p2;
 			double distance = -1;
 			if (SUCCEEDED(doc->ClosestDistance(measured[0].pick.obj, measured[1].pick.obj, &p1, &p2, &distance)) &&
 				distance >= 0)
 			{
-				const std::vector<double> a = comvariant::ToDoubles(p1), b = comvariant::ToDoubles(p2);
+				const std::vector<double> a = comvariant::ToDoubles(p1);
+				const std::vector<double> b = comvariant::ToDoubles(p2);
 				if (a.size() >= 3 && b.size() >= 3)
 				{
 					SetVec3(response->mutable_closest_point1(), a.data());
@@ -210,7 +212,7 @@ grpc::Status SolidWorksService::GetMassProperties(grpc::ServerContext* context,
 	sld_mcp::v1::GetMassPropertiesResponse* response)
 {
 	return m_executor.Execute(context, "GetMassProperties", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		long docType = swDocNONE;
 		if (grpc::Status status = GetMeasuredModel(swApp, doc, docType); !status.ok())
@@ -230,7 +232,7 @@ grpc::Status SolidWorksService::GetMassProperties(grpc::ServerContext* context,
 		for (int i = 0; i < request->persist_ids_size(); ++i)
 		{
 			ATL::CComPtr<IDispatch> obj;
-			if (grpc::Status status = ResolvePersistId(ext, request->persist_ids(i), obj); !status.ok())
+			if (const grpc::Status status = ResolvePersistId(ext, request->persist_ids(i), obj); !status.ok())
 				return grpc::Status(status.error_code(), "item " + std::to_string(i + 1) + ": " + status.error_message());
 			if (!ATL::CComQIPtr<IBody2>(obj.p) && !ATL::CComQIPtr<IComponent2>(obj.p))
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
@@ -248,7 +250,7 @@ grpc::Status SolidWorksService::GetMassProperties(grpc::ServerContext* context,
 		doc->ClearSelection2(VARIANT_TRUE);
 		ATL::CComPtr<IDispatch> disp;
 		HRESULT hr = ext->CreateMassProperty2(&disp);
-		ATL::CComQIPtr<IMassProperty2> mass(disp.p);
+		const ATL::CComQIPtr<IMassProperty2> mass(disp.p);
 		if (FAILED(hr) || !mass)
 			return ComError("IModelDocExtension::CreateMassProperty2", hr);
 		mass->put_UseSystemUnits(VARIANT_TRUE);
@@ -256,6 +258,7 @@ grpc::Status SolidWorksService::GetMassProperties(grpc::ServerContext* context,
 		if (!items.empty())
 		{
 			std::vector<IDispatch*> raw;
+			raw.reserve(items.size());
 			for (const auto& item : items)
 				raw.push_back(item);
 			if (FAILED(hr = mass->put_SelectedItems(comvariant::FromDispatches(raw))))
@@ -282,9 +285,9 @@ grpc::Status SolidWorksService::GetMassProperties(grpc::ServerContext* context,
 		if (SUCCEEDED(mass->get_CenterOfMass(&v)))
 			if (const std::vector<double> c = comvariant::ToDoubles(v); c.size() >= 3)
 				SetVec3(response->mutable_center_of_mass(), c.data());
-		for (double m : MomentOfInertia(mass, swMassPropertyMomentAboutCenterOfMass))
+		for (const double m : MomentOfInertia(mass, swMassPropertyMomentAboutCenterOfMass))
 			response->add_inertia_at_center(m);
-		for (double m : MomentOfInertia(mass, swMassPropertyMomentAboutCoordSys))
+		for (const double m : MomentOfInertia(mass, swMassPropertyMomentAboutCoordSys))
 			response->add_inertia_at_origin(m);
 		v.Clear();
 		if (SUCCEEDED(mass->get_PrincipalMomentsOfInertia(&v)))

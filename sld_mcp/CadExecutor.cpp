@@ -13,7 +13,9 @@ namespace
 	public:
 		ComApartment() : m_hr(CoInitializeEx(nullptr, COINIT_MULTITHREADED)) {}
 		~ComApartment() { if (SUCCEEDED(m_hr)) CoUninitialize(); }
-		bool Ok() const { return SUCCEEDED(m_hr) || m_hr == RPC_E_CHANGED_MODE; }
+		ComApartment(const ComApartment&) = delete;
+		ComApartment& operator=(const ComApartment&) = delete;
+		[[nodiscard]] bool Ok() const { return SUCCEEDED(m_hr) || m_hr == RPC_E_CHANGED_MODE; }
 	private:
 		HRESULT m_hr;
 	};
@@ -28,7 +30,7 @@ namespace
 			const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
 				std::chrono::steady_clock::now() - m_started).count();
 			char text[384];
-			std::snprintf(text, sizeof(text),
+			(void)std::snprintf(text, sizeof(text),
 				"sld_mcp pid=%lu request=%llu method=%s phase=%s elapsed_ms=%lld status=%d expired=%d\n",
 				GetCurrentProcessId(), m_id, m_method, phase, elapsed, code, expired);
 			OutputDebugStringA(text);
@@ -74,7 +76,7 @@ grpc::Status CadExecutor::Execute(grpc::ServerContext* context, const char* meth
 	auto execute = [&]() -> grpc::Status {
 		if (!m_mainThread)
 		{
-			ComApartment com;
+			const ComApartment com;
 			if (!com.Ok())
 				return grpc::Status(grpc::StatusCode::INTERNAL, "CoInitializeEx failed on gRPC worker thread");
 			if (control.IsCancelled())
