@@ -43,7 +43,7 @@ namespace
 	grpc::Status ResolveTreeTarget(IModelDocExtension* ext, const std::vector<TreeFeature>& tree, PersistIds& ids,
 		const sld_mcp::v1::FeatureTarget& target, const char* what, size_t& index)
 	{
-		grpc::Status status = ResolveFeatureTarget(ext, tree, ids, target, index);
+		const grpc::Status status = ResolveFeatureTarget(ext, tree, ids, target, index);
 		if (!status.ok() && target.target_case() == sld_mcp::v1::FeatureTarget::kPersistId)
 			for (size_t i = 0; i < tree.size(); ++i)
 				if (ids.Get(tree[i].feature) == target.persist_id())
@@ -73,7 +73,7 @@ grpc::Status SolidWorksService::Rollback(grpc::ServerContext* context,
 	sld_mcp::v1::RollbackResponse* response)
 {
 	return m_executor.Execute(context, "Rollback", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		ATL::CComPtr<IModelDocExtension> ext;
 		if (grpc::Status status = OpenModel(swApp, doc, ext); !status.ok())
@@ -144,7 +144,7 @@ grpc::Status SolidWorksService::ReorderFeature(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "give the feature to move and where to");
 
 	return m_executor.Execute(context, "ReorderFeature", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		ATL::CComPtr<IModelDocExtension> ext;
 		if (grpc::Status status = OpenModel(swApp, doc, ext); !status.ok())
@@ -152,7 +152,8 @@ grpc::Status SolidWorksService::ReorderFeature(grpc::ServerContext* context,
 
 		const std::vector<TreeFeature> tree = FeatureTree(doc);
 		PersistIds ids(ext);
-		size_t moving = 0, target = 0;
+		size_t moving = 0;
+		size_t target = 0;
 		if (grpc::Status status = ResolveTreeTarget(ext, tree, ids, request->feature(), "feature", moving); !status.ok())
 			return status;
 		if (grpc::Status status = ResolveTreeTarget(ext, tree, ids, request->target(), "target", target); !status.ok())
@@ -171,13 +172,14 @@ grpc::Status SolidWorksService::ReorderFeature(grpc::ServerContext* context,
 		toggles.Set(swShowErrorsEveryRebuild, false);
 
 		VARIANT_BOOL moved = VARIANT_FALSE;
-		HRESULT hr = ext->ReorderFeature(FromUtf8(feature.name), FromUtf8(targetName),
+		const HRESULT hr = ext->ReorderFeature(FromUtf8(feature.name), FromUtf8(targetName),
 			request->after() ? swMoveAfter : swMoveBefore, &moved);
 		if (FAILED(hr))
 			return ComError("IModelDocExtension::ReorderFeature", hr);
 
 		const std::vector<TreeFeature> now = FeatureTree(doc);
-		const size_t at = IndexOf(now, feature.name), targetAt = IndexOf(now, targetName);
+		const size_t at = IndexOf(now, feature.name);
+		const size_t targetAt = IndexOf(now, targetName);
 		const bool there = at < now.size() && targetAt < now.size() && (request->after() ? at > targetAt : at < targetAt);
 		if (!there)
 		{

@@ -57,7 +57,7 @@ namespace sld_mcp::service
 		ATL::CComBSTR propertyView;
 
 		// GetTemplateName is empty or "*.drt" without a sheet format.
-		bool HasFormat() const { return format.Length() > 0 && format[0] != L'*'; }
+		[[nodiscard]] bool HasFormat() const { return format.Length() > 0 && format[0] != L'*'; }
 	};
 
 	grpc::Status ReadSheetSetup(ISheet* sheet, SheetSetup& setup);
@@ -169,7 +169,7 @@ namespace sld_mcp::service
 			return true;
 		}
 
-		const std::string& Original() const { return m_original; }
+		[[nodiscard]] const std::string& Original() const { return m_original; }
 
 		// Leaves the sheet showing now as the active one.
 		void Keep() { m_original = m_current; }
@@ -226,7 +226,7 @@ namespace sld_mcp::service
 	class ModelCounterparts
 	{
 	public:
-		ModelCounterparts(const ViewModel& model, PersistIds& modelIds);
+		ModelCounterparts(ViewModel model, PersistIds& modelIds);
 
 		// The model's object for `obj` (an edge, vertex, face or feature of
 		// the view, of `component` in assembly views); null if none.

@@ -39,7 +39,7 @@ namespace
 		ATL::CComPtr<IEntity>& entity)
 	{
 		ATL::CComPtr<IDispatch> obj;
-		if (grpc::Status status = ResolvePersistId(ext, persistId, obj); !status.ok())
+		if (const grpc::Status status = ResolvePersistId(ext, persistId, obj); !status.ok())
 			return grpc::Status(status.error_code(), where + ": " + status.error_message());
 		if (!ATL::CComQIPtr<IEdge>(obj.p) && !ATL::CComQIPtr<IFace2>(obj.p))
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
@@ -55,7 +55,8 @@ namespace
 	// radius 10 offset inward by 12 makes one of radius 2).
 	bool TurnedInsideOut(const SketchItems& open, const std::set<SketchItemKey>& added, double distance)
 	{
-		std::vector<sld_mcp::v1::SketchItem> before, made;
+		std::vector<sld_mcp::v1::SketchItem> before;
+		std::vector<sld_mcp::v1::SketchItem> made;
 		for (const auto& e : open.All())
 		{
 			sld_mcp::v1::SketchItem item;
@@ -117,7 +118,7 @@ grpc::Status SolidWorksService::OffsetSketchEntities(grpc::ServerContext* contex
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "plane must be FRONT, TOP or RIGHT");
 
 	return m_executor.Execute(context, "OffsetSketchEntities", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -192,7 +193,7 @@ grpc::Status SolidWorksService::OffsetSketchEntities(grpc::ServerContext* contex
 		const std::string sketchName = FeatureName(sketchFeature);
 
 		std::set<SketchItemKey> added;
-		const grpc::Status failure = [&]() -> grpc::Status {
+		grpc::Status failure = [&]() -> grpc::Status {
 			SketchItems open;
 			open.Load(openSketch);
 			const std::set<SketchItemKey> before = SketchKeys(open);
@@ -319,7 +320,7 @@ namespace
 		ATL::CComPtr<IDispatch> obj;
 		if (!ResolvePersistId(ext, ref.sketch_persist_id(), obj).ok())
 			return nullptr;
-		ATL::CComQIPtr<IFeature> feature(obj.p);
+		const ATL::CComQIPtr<IFeature> feature(obj.p);
 		ATL::CComPtr<ISketch> sketch;
 		if (!feature || !SketchOf(feature, sketch).ok())
 			return nullptr;
@@ -366,7 +367,7 @@ grpc::Status SolidWorksService::ConvertEntities(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "plane must be FRONT, TOP or RIGHT");
 
 	return m_executor.Execute(context, "ConvertEntities", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -431,7 +432,7 @@ grpc::Status SolidWorksService::ConvertEntities(grpc::ServerContext* context,
 		const bool is3D = new3D || IsSketch3D(openSketch);
 
 		std::set<SketchItemKey> added;
-		const grpc::Status failure = [&]() -> grpc::Status {
+		grpc::Status failure = [&]() -> grpc::Status {
 			SketchItems open;
 			open.Load(openSketch);
 			const std::set<SketchItemKey> before = SketchKeys(open);
@@ -462,7 +463,7 @@ grpc::Status SolidWorksService::ConvertEntities(grpc::ServerContext* context,
 			for (int i = 0; i < itemCount; ++i)
 			{
 				const std::string what = where(modelCount + i);
-				ATL::CComPtr<ISketchSegment> segment = OtherSketchSegment(ext, request->items(i));
+				const ATL::CComPtr<ISketchSegment> segment = OtherSketchSegment(ext, request->items(i));
 				if (!segment)
 					return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, what + rolledBack);
 				VARIANT_BOOL selected = VARIANT_FALSE;

@@ -12,7 +12,7 @@ grpc::Status SolidWorksService::InspectAnnotations(grpc::ServerContext* context,
 {
 	// Read-only, but serialized with edits like InspectModel.
 	return m_executor.Execute(context, "InspectAnnotations", ExecutionPolicy::Cancellable,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		long docType = swDocNONE;
 		if (grpc::Status status = GetActiveModel(swApp, doc, docType); !status.ok())
@@ -24,7 +24,7 @@ grpc::Status SolidWorksService::InspectAnnotations(grpc::ServerContext* context,
 		PersistIds ids(ext);
 
 		ATL::CComBSTR title;
-		HRESULT hr = doc->GetTitle(&title);
+		const HRESULT hr = doc->GetTitle(&title);
 		if (FAILED(hr))
 			return ComError("IModelDoc2::GetTitle", hr);
 		response->mutable_document()->set_title(ToUtf8(title));

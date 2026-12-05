@@ -15,8 +15,8 @@ namespace sld_mcp::service
 		std::string active;
 
 		// The document's spelling of `name` (SolidWorks ignores case), or empty.
-		std::string Find(const std::string& name) const;
-		std::string Quoted() const;  // "Default", "Long"
+		[[nodiscard]] std::string Find(const std::string& name) const;
+		[[nodiscard]] std::string Quoted() const;  // "Default", "Long"
 	};
 
 	ConfigurationList ReadConfigurations(IModelDoc2* doc);

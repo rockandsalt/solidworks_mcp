@@ -67,13 +67,13 @@ grpc::Status SolidWorksService::RibSketch(grpc::ServerContext* context,
 {
 	const double thickness = request->thickness();
 	const double draft = request->draft_angle();
-	if (!(std::isfinite(thickness) && thickness > 0.0))
+	if (!std::isfinite(thickness) || thickness <= 0.0)
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "thickness must be positive");
-	if (!(std::isfinite(draft) && draft >= 0.0 && draft < M_PI_2))
+	if (!std::isfinite(draft) || draft < 0.0 || draft >= M_PI_2)
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "draft angle must be 0 or more and less than 90 degrees");
 
 	return m_executor.Execute(context, "RibSketch", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -95,7 +95,7 @@ grpc::Status SolidWorksService::RibSketch(grpc::ServerContext* context,
 			response->set_sketch_status(SketchStatus(sketchData));
 
 		ATL::CComPtr<IFeatureManager> featureManager;
-		HRESULT hr = doc->get_FeatureManager(&featureManager);
+		const HRESULT hr = doc->get_FeatureManager(&featureManager);
 		if (FAILED(hr))
 			return ComError("IModelDoc2::FeatureManager", hr);
 		if (!featureManager)

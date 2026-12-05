@@ -2,7 +2,7 @@
 
 #include "pch.h"
 #include "framework.h"
-#include "resource.h"
+#include "Resource.h"
 #include "sldmcp_i.h"
 #include "SwAddin.h"
 #include "RpcServer.h"
@@ -23,7 +23,7 @@ namespace
 	bool RunOnWorkers()
 	{
 		wchar_t value[16] = {};
-		DWORD len = GetEnvironmentVariableW(L"SLD_MCP_CAD_THREAD", value, static_cast<DWORD>(std::size(value)));
+		const DWORD len = GetEnvironmentVariableW(L"SLD_MCP_CAD_THREAD", value, static_cast<DWORD>(std::size(value)));
 		return len > 0 && len < std::size(value) && _wcsicmp(value, L"worker") == 0;
 	}
 
@@ -38,12 +38,12 @@ namespace
 	int GetPort()
 	{
 		wchar_t value[16] = {};
-		DWORD len = GetEnvironmentVariableW(kPortEnvVar, value, static_cast<DWORD>(std::size(value)));
+		const DWORD len = GetEnvironmentVariableW(kPortEnvVar, value, static_cast<DWORD>(std::size(value)));
 		if (len == 0 || len >= std::size(value))
 			return 0;
 
 		wchar_t* end = nullptr;
-		long port = std::wcstol(value, &end, 10);
+		const long port = std::wcstol(value, &end, 10);
 		if (*end != L'\0' || port <= 0 || port > 65535)
 			return 0;
 		return static_cast<int>(port);

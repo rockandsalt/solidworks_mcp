@@ -19,7 +19,7 @@ namespace sld_mcp::service
 		{
 			const std::string label = "feature " + std::to_string(i + 1);
 			size_t index = 0;
-			if (grpc::Status status = ResolveFeatureTarget(ext, tree, ids, targets[i], index); !status.ok())
+			if (const grpc::Status status = ResolveFeatureTarget(ext, tree, ids, targets[i], index); !status.ok())
 				return grpc::Status(status.error_code(), label + ": " + status.error_message());
 			const TreeFeature& f = tree[index];
 			if (f.fixed)
@@ -43,7 +43,7 @@ namespace sld_mcp::service
 		{
 			const std::string label = "body " + std::to_string(i + 1);
 			ATL::CComPtr<IDispatch> obj;
-			if (grpc::Status status = ResolvePersistId(ext, ids[i], obj); !status.ok())
+			if (const grpc::Status status = ResolvePersistId(ext, ids[i], obj); !status.ok())
 				return grpc::Status(status.error_code(), label + " " + status.error_message());
 			ATL::CComQIPtr<IBody2> body(obj.p);
 			if (!body)
@@ -104,7 +104,7 @@ namespace sld_mcp::service
 		long faces = 0;
 		const bool failed =
 			SUCCEEDED(feature->GetErrorCode2(&warning, &error)) && error != swFeatureErrorNone && !warning;
-		if (!failed && !(SUCCEEDED(feature->GetFaceCount(&faces)) && faces == 0))
+		if (!failed && (FAILED(feature->GetFaceCount(&faces)) || faces != 0))
 			return grpc::Status::OK;
 		const std::string name = FeatureName(feature);
 		DeleteFeature(doc, feature);
@@ -116,7 +116,7 @@ namespace sld_mcp::service
 
 	int SolidBodyCount(IModelDoc2* doc)
 	{
-		ATL::CComQIPtr<IPartDoc> part(doc);
+		const ATL::CComQIPtr<IPartDoc> part(doc);
 		ATL::CComVariant bodies;
 		if (!part || FAILED(part->GetBodies2(swSolidBody, VARIANT_FALSE, &bodies)))
 			return 0;
@@ -125,14 +125,14 @@ namespace sld_mcp::service
 
 	double SolidVolume(IModelDoc2* doc)
 	{
-		ATL::CComQIPtr<IPartDoc> part(doc);
+		const ATL::CComQIPtr<IPartDoc> part(doc);
 		ATL::CComVariant bodies;
 		if (!part || FAILED(part->GetBodies2(swSolidBody, VARIANT_FALSE, &bodies)))
 			return 0.0;
 		double volume = 0.0;
 		for (const auto& disp : comvariant::ToDispatches(bodies))
 		{
-			ATL::CComQIPtr<IBody2> body(disp.p);
+			const ATL::CComQIPtr<IBody2> body(disp.p);
 			ATL::CComVariant mass;
 			if (!body || FAILED(body->GetMassProperties(1.0, &mass)))
 				continue;

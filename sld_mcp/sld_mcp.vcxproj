@@ -105,6 +105,13 @@
   <PropertyGroup Label="Vcpkg" Condition="'$(Platform)'=='Win32'">
     <VcpkgTriplet>x86-windows-static-md</VcpkgTriplet>
   </PropertyGroup>
+  <PropertyGroup Label="ClangTidy">
+    <!-- Run Code Analysis (and build.ps1 -Target tidy) runs clang-tidy with the checks in .clang-tidy. -->
+    <EnableClangTidyCodeAnalysis>true</EnableClangTidyCodeAnalysis>
+    <EnableMicrosoftCodeAnalysis>false</EnableMicrosoftCodeAnalysis>
+    <!-- The .tlh files from pch.h's #import, for its __clang__ branch. The "." avoids a trailing \". -->
+    <ClangTidyAdditionalOptions>$(ClangTidyAdditionalOptions) "/I$(ProjectDir)$(IntDir)."</ClangTidyAdditionalOptions>
+  </PropertyGroup>
   <PropertyGroup Label="Proto">
     <SldMcpProtoDir>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\proto'))</SldMcpProtoDir>
     <SldMcpProtoOutDir>$(IntDir)generated</SldMcpProtoOutDir>
@@ -125,13 +132,24 @@
     <IgnoreImportLibrary>true</IgnoreImportLibrary>
     <LinkIncremental>false</LinkIncremental>
   </PropertyGroup>
+  <!-- Warning policy for every configuration. /WX in Release too (installer builds): a newer MSVC
+       that adds a warning fails the build until it is fixed or disabled here, on purpose. -->
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>true</TreatWarningAsError>
+      <ConformanceMode>true</ConformanceMode>
+      <!-- vcpkg, Windows SDK and ATL headers (#include <...>) are not ours: no warnings from them. -->
+      <TreatAngleIncludeAsExternal>true</TreatAngleIncludeAsExternal>
+      <ExternalWarningLevel>TurnOffAllWarnings</ExternalWarningLevel>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <Manifest>
       <EnableSegmentHeap>true</EnableSegmentHeap>
     </Manifest>
     <ClCompile>
       <PrecompiledHeader>Use</PrecompiledHeader>
-      <WarningLevel>Level3</WarningLevel>
       <Optimization>Disabled</Optimization>
       <PreprocessorDefinitions>WIN32;_WINDOWS;_DEBUG;_USRDLL;_USE_MATH_DEFINES;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
@@ -173,7 +191,6 @@
     </Manifest>
     <ClCompile>
       <PrecompiledHeader>Use</PrecompiledHeader>
-      <WarningLevel>Level3</WarningLevel>
       <Optimization>MaxSpeed</Optimization>
       <PreprocessorDefinitions>WIN32;_WINDOWS;NDEBUG;_USRDLL;_USE_MATH_DEFINES;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
@@ -217,7 +234,6 @@
     </Manifest>
     <ClCompile>
       <PrecompiledHeader>Use</PrecompiledHeader>
-      <WarningLevel>Level3</WarningLevel>
       <Optimization>Disabled</Optimization>
       <PreprocessorDefinitions>_WINDOWS;_DEBUG;_USRDLL;_USE_MATH_DEFINES;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
@@ -258,7 +274,6 @@
     </Manifest>
     <ClCompile>
       <PrecompiledHeader>Use</PrecompiledHeader>
-      <WarningLevel>Level3</WarningLevel>
       <Optimization>MaxSpeed</Optimization>
       <PreprocessorDefinitions>_WINDOWS;NDEBUG;_USRDLL;_USE_MATH_DEFINES;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
@@ -429,6 +444,9 @@
       <!-- /Z7: keep debug info in the .obj instead of the shared vc145.pdb (avoids C1090 PDB errors). -->
       <DebugInformationFormat>OldStyle</DebugInformationFormat>
       <SDLCheck>false</SDLCheck>
+      <!-- protoc output: not ours to clean. -->
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
       <DisableSpecificWarnings>4996;4018;4099;4244;4267;%(DisableSpecificWarnings)</DisableSpecificWarnings>
     </ClCompile>
     <ClCompile Include="$(SldMcpProtoOutDir)\sld_mcp.grpc.pb.cc">
@@ -436,6 +454,9 @@
       <!-- /Z7: keep debug info in the .obj instead of the shared vc145.pdb (avoids C1090 PDB errors). -->
       <DebugInformationFormat>OldStyle</DebugInformationFormat>
       <SDLCheck>false</SDLCheck>
+      <!-- protoc output: not ours to clean. -->
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
       <DisableSpecificWarnings>4996;4018;4099;4244;4267;%(DisableSpecificWarnings)</DisableSpecificWarnings>
     </ClCompile>
   </ItemGroup>
@@ -477,6 +498,26 @@
     <Error Condition="!Exists('$(_SldMcpGrpcPlugin)')" Text="grpc_cpp_plugin.exe not found under $(_ZVcpkgInstalledDir). Is vcpkg integration enabled (vcpkg integrate install) so vcpkg.json gets installed?" />
     <MakeDir Directories="$(SldMcpProtoOutDir)" />
     <Exec Command="&quot;$(_SldMcpProtoc)&quot; --proto_path=&quot;$(SldMcpProtoDir)&quot; --cpp_out=&quot;$(SldMcpProtoOutDir)&quot; --grpc_out=&quot;$(SldMcpProtoOutDir)&quot; --plugin=protoc-gen-grpc=&quot;$(_SldMcpGrpcPlugin)&quot; &quot;$(SldMcpProtoDir)\sld_mcp.proto&quot;" />
+  </Target>
+  <!-- Lint only our own sources, not the protoc/MIDL output. -->
+  <Target Name="BeforeClangTidy">
+    <ItemGroup>
+      <ClCompile Remove="@(ClCompile)" Condition="'%(Extension)' != '.cpp'" />
+    </ItemGroup>
+  </Target>
+  <!-- Only with -p:SldMcpTidy=true (build.ps1 -Target tidy): clang-tidy on every .cpp before the
+       link, through tidy.py. A finding fails the build. Not VS's ClangTidy target: its parallel
+       mode crashes (MSB6003, its processes append to one log file). -->
+  <Target Name="SldMcpClangTidy" AfterTargets="ClCompile" Condition="'$(SldMcpTidy)' == 'true' and '$(SldMcpTidyCommand)' != 'true'">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="SldMcpTidyCommand" Properties="SldMcpTidyCommand=true" />
+    <Exec Command="python &quot;$(MSBuildProjectDirectory)\tidy.py&quot; &quot;$(ClangTidyToolPath)\$(ClangTidyToolExe)&quot; &quot;$(IntDir).&quot;"
+          WorkingDirectory="$(MSBuildProjectDirectory)" />
+  </Target>
+  <!-- The .cpp files and their compile command, as VS's clang-tidy integration builds it. In a
+       separate project instance, since BeforeClangTidy drops the other ClCompile items. -->
+  <Target Name="SldMcpTidyCommand" DependsOnTargets="BeforeClangTidy;GetCompileCommands">
+    <WriteLinesToFile File="$(IntDir)tidy_command.txt" Lines="@(CompileCommands)" Overwrite="true" />
+    <WriteLinesToFile File="$(IntDir)tidy_files.txt" Lines="@(ClCompile->'%(FullPath)')" Overwrite="true" />
   </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>

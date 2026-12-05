@@ -21,18 +21,18 @@ namespace
 		bool sketch = false;  // of a feature: else reference geometry
 		std::string name;
 
-		IUnknown* Object() const
+		[[nodiscard]] IUnknown* Object() const
 		{
 			return body ? static_cast<IUnknown*>(body) : component ? static_cast<IUnknown*>(component)
 				: static_cast<IUnknown*>(feature);
 		}
 
-		const char* Kind() const
+		[[nodiscard]] const char* Kind() const
 		{
 			return body ? "body" : component ? "component" : sketch ? "sketch" : "reference geometry";
 		}
 
-		bool Visible() const
+		[[nodiscard]] bool Visible() const
 		{
 			if (body)
 			{
@@ -60,7 +60,7 @@ namespace
 			ATL::CComPtr<IDispatch> obj;
 			if (grpc::Status status = ResolvePersistId(ext, target.persist_id(), obj); !status.ok())
 				return status;
-			if (ATL::CComQIPtr<IBody2> body(obj.p); body)
+			if (const ATL::CComQIPtr<IBody2> body(obj.p); body)
 			{
 				// HideBody would change the part's file, not this assembly.
 				if (isAssembly)
@@ -73,7 +73,7 @@ namespace
 				out.name = ToUtf8(name);
 				return grpc::Status::OK;
 			}
-			if (ATL::CComQIPtr<IComponent2> component(obj.p); component)
+			if (const ATL::CComQIPtr<IComponent2> component(obj.p); component)
 			{
 				out.component = component;
 				out.name = ComponentName(component);
@@ -129,7 +129,7 @@ grpc::Status SolidWorksService::SetVisibility(grpc::ServerContext* context,
 			"at most " + std::to_string(kMaxItems) + " per call");
 
 	return m_executor.Execute(context, "SetVisibility", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		long docType = swDocNONE;
 		if (grpc::Status status = GetActiveModel(swApp, doc, docType); !status.ok())
@@ -146,7 +146,7 @@ grpc::Status SolidWorksService::SetVisibility(grpc::ServerContext* context,
 		for (int i = 0; i < request->items_size(); ++i)
 		{
 			Item item;
-			if (grpc::Status status = ResolveItem(ext, docType == swDocASSEMBLY, tree, ids, request->items(i), item);
+			if (const grpc::Status status = ResolveItem(ext, docType == swDocASSEMBLY, tree, ids, request->items(i), item);
 				!status.ok())
 				return grpc::Status(status.error_code(), "item " + std::to_string(i + 1) + ": " + status.error_message());
 			if (std::none_of(items.begin(), items.end(), [&](const Item& o) { return SameObject(o.Object(), item.Object()); }))
@@ -154,7 +154,8 @@ grpc::Status SolidWorksService::SetVisibility(grpc::ServerContext* context,
 		}
 
 		const bool visible = request->visible();
-		bool anyChanged = false, anyRefused = false;
+		bool anyChanged = false;
+		bool anyRefused = false;
 		for (const Item& item : items)
 		{
 			const bool wasVisible = item.Visible();

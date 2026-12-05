@@ -25,7 +25,7 @@ namespace
 		explicit TokenCheck(std::string token) : m_token(std::move(token)) {}
 
 		// A string comparison: no need for gRPC's blocking thread pool.
-		bool IsBlocking() const override { return false; }
+		[[nodiscard]] bool IsBlocking() const override { return false; }
 
 		grpc::Status Process(const InputMetadata& authMetadata, grpc::AuthContext* /*context*/,
 			OutputMetadata* consumedAuthMetadata, OutputMetadata* /*responseMetadata*/) override
@@ -46,7 +46,7 @@ namespace
 
 	private:
 		// Without an early exit, so the time taken says nothing about the token.
-		bool SameToken(const std::string& token) const
+		[[nodiscard]] bool SameToken(const std::string& token) const
 		{
 			if (token.size() != m_token.size())
 				return false;
@@ -75,7 +75,7 @@ RpcServer::RpcServer(int port, const std::string& token, IGlobalInterfaceTable* 
 	// bytes, so tonic's plain channel connects), but they refuse non-loopback
 	// peers and, unlike insecure ones, accept an AuthMetadataProcessor
 	// (InsecureServerCredentials crashes on SetAuthMetadataProcessor).
-	std::shared_ptr<grpc::ServerCredentials> credentials = grpc::experimental::LocalServerCredentials(LOCAL_TCP);
+	const std::shared_ptr<grpc::ServerCredentials> credentials = grpc::experimental::LocalServerCredentials(LOCAL_TCP);
 	credentials->SetAuthMetadataProcessor(std::make_shared<TokenCheck>(token));
 
 	builder.AddListeningPort(address, credentials, &m_port);

@@ -11,8 +11,10 @@ namespace sld_mcp::service
 {
 	bool GetProperty(ICustomPropertyManager* properties, BSTR name, sld_mcp::v1::CustomProperty* out)
 	{
-		ATL::CComBSTR value, resolved;
-		VARIANT_BOOL wasResolved = VARIANT_FALSE, linked = VARIANT_FALSE;
+		ATL::CComBSTR value;
+		ATL::CComBSTR resolved;
+		VARIANT_BOOL wasResolved = VARIANT_FALSE;
+		VARIANT_BOOL linked = VARIANT_FALSE;
 		long status = swCustomInfoGetResult_NotPresent;
 		if (FAILED(properties->Get6(name, VARIANT_FALSE, &value, &resolved, &wasResolved, &linked, &status)) ||
 			status == swCustomInfoGetResult_NotPresent)
@@ -103,7 +105,7 @@ namespace
 			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "no document is open in SolidWorks");
 		if (sheetName.empty())
 			return grpc::Status::OK;
-		ATL::CComQIPtr<IDrawingDoc> drawing(doc.p);
+		const ATL::CComQIPtr<IDrawingDoc> drawing(doc.p);
 		if (!drawing)
 			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "a sheet's model needs a drawing as the active document");
 		const std::vector<DrawingSheet> sheets = DrawingSheets(drawing);
@@ -140,7 +142,8 @@ namespace
 
 	void SetDocument(IModelDoc2* doc, sld_mcp::v1::Document* out)
 	{
-		ATL::CComBSTR title, path;
+		ATL::CComBSTR title;
+		ATL::CComBSTR path;
 		doc->GetTitle(&title);
 		doc->GetPathName(&path);
 		long type = swDocNONE;
@@ -166,7 +169,7 @@ namespace
 		doc->EditRebuild3(&rebuilt);
 		ATL::CComPtr<IDispatch> activeDisp;
 		if (SUCCEEDED(swApp->get_ActiveDoc(&activeDisp)) && activeDisp)
-			if (ATL::CComQIPtr<IModelDoc2> activeDoc(activeDisp.p); activeDoc && !SameObject(activeDoc, doc))
+			if (const ATL::CComQIPtr<IModelDoc2> activeDoc(activeDisp.p); activeDoc && !SameObject(activeDoc, doc))
 				activeDoc->EditRebuild3(&rebuilt);
 	}
 
@@ -198,7 +201,7 @@ namespace
 		ATL::CComBSTR locations;
 		if (SUCCEEDED(swApp->GetUserPreferenceStringValue(swFileLocationsMaterialDatabases, &locations)))
 		{
-			std::string all = ToUtf8(locations);
+			const std::string all = ToUtf8(locations);
 			size_t start = 0;
 			while (start <= all.size())
 			{
@@ -208,7 +211,8 @@ namespace
 				start = end + 1;
 			}
 		}
-		ATL::CComBSTR exe, language;
+		ATL::CComBSTR exe;
+		ATL::CComBSTR language;
 		if (SUCCEEDED(swApp->GetExecutablePath(&exe)) && exe.Length() > 0 &&
 			SUCCEEDED(swApp->GetCurrentLanguage(&language)) && language.Length() > 0)
 			out.push_back(ToUtf8(exe) + "\\lang\\" + ToUtf8(language) + "\\sldmaterials");
@@ -217,7 +221,8 @@ namespace
 
 	std::string MaterialName(IPartDoc* part, const std::string& configuration, std::string& database)
 	{
-		ATL::CComBSTR name, db;
+		ATL::CComBSTR name;
+		ATL::CComBSTR db;
 		part->GetMaterialPropertyName2(FromUtf8(configuration), &db, &name);
 		database = ToUtf8(db);
 		return ToUtf8(name);
@@ -235,7 +240,7 @@ grpc::Status SolidWorksService::CustomProperties(grpc::ServerContext* context,
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "a property needs a name");
 
 	return m_executor.Execute(context, "CustomProperties", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		std::string viewConfiguration;
 		if (grpc::Status status = PropertyDocument(swApp, request->document(), request->sheet_name(), doc, viewConfiguration);
@@ -285,7 +290,7 @@ grpc::Status SolidWorksService::CustomProperties(grpc::ServerContext* context,
 		for (const auto& p : request->set())
 		{
 			long result = 0;
-			HRESULT hr = properties->Add3(FromUtf8(p.name()), swCustomInfoText, FromUtf8(p.value()),
+			const HRESULT hr = properties->Add3(FromUtf8(p.name()), swCustomInfoText, FromUtf8(p.value()),
 				swCustomPropertyReplaceValue, &result);
 			if (FAILED(hr) || result != swCustomInfoAddResult_AddedOrChanged)
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "SolidWorks didn't set property \"" + p.name() +
@@ -325,7 +330,7 @@ grpc::Status SolidWorksService::PartMaterial(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "give a material or remove, not both");
 
 	return m_executor.Execute(context, "PartMaterial", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		std::string configuration;
 		if (grpc::Status status = PropertyDocument(swApp, request->document(), request->sheet_name(), doc, configuration);
@@ -334,7 +339,7 @@ grpc::Status SolidWorksService::PartMaterial(grpc::ServerContext* context,
 		SetDocument(doc, response->mutable_document());
 		for (const auto& folder : MaterialDatabaseFolders(swApp))
 			response->add_database_folders(folder);
-		ATL::CComQIPtr<IPartDoc> part(doc.p);
+		const ATL::CComQIPtr<IPartDoc> part(doc.p);
 		if (!part)
 			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, response->document().title() +
 				" isn't a part: a physical material is assigned to each part (give the part as document)");
@@ -348,7 +353,7 @@ grpc::Status SolidWorksService::PartMaterial(grpc::ServerContext* context,
 		{
 			// An unknown name is ignored without an error (seen 2026-10-22),
 			// so the result is read back.
-			HRESULT hr = part->SetMaterialPropertyName2(FromUtf8(configuration), FromUtf8(request->database()),
+			const HRESULT hr = part->SetMaterialPropertyName2(FromUtf8(configuration), FromUtf8(request->database()),
 				FromUtf8(request->material()));
 			if (FAILED(hr))
 				return ComError("IPartDoc::SetMaterialPropertyName2", hr);
@@ -379,7 +384,8 @@ grpc::Status SolidWorksService::PartMaterial(grpc::ServerContext* context,
 		{
 			ATL::CComPtr<IDispatch> disp;
 			ATL::CComQIPtr<IMassProperty2> mass;
-			double kg = 0, density = 0;
+			double kg = 0;
+			double density = 0;
 			if (SUCCEEDED(ext->CreateMassProperty2(&disp)) && disp && (mass = disp.p) &&
 				SUCCEEDED(mass->get_Mass(&kg)) && SUCCEEDED(mass->get_Density(&density)))
 			{
@@ -389,7 +395,8 @@ grpc::Status SolidWorksService::PartMaterial(grpc::ServerContext* context,
 			}
 		}
 
-		ATL::CComPtr<ICustomPropertyManager> fileProperties, configProperties;
+		ATL::CComPtr<ICustomPropertyManager> fileProperties;
+		ATL::CComPtr<ICustomPropertyManager> configProperties;
 		const ATL::CComBSTR materialName(L"Material");
 		if (SUCCEEDED(ext->get_CustomPropertyManager(ATL::CComBSTR(L""), &fileProperties)) && fileProperties)
 		{

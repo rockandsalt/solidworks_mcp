@@ -18,6 +18,8 @@ struct MainThread::Job
 {
 	explicit Job(const std::function<void()>& w) : work(&w), done(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
 	~Job() { if (done) CloseHandle(done); }
+	Job(const Job&) = delete;
+	Job& operator=(const Job&) = delete;
 
 	// Only called after a successful Queued -> Running, i.e. while Run still
 	// waits, so the function it points to is alive.
@@ -65,7 +67,7 @@ MainThread::Outcome MainThread::Run(const std::function<void()>& work, const std
 	if (!job->done)
 		throw std::runtime_error("couldn't create an event for main-thread work");
 	{
-		std::lock_guard<std::mutex> lock(m_mutex);
+		const std::scoped_lock lock(m_mutex);
 		if (m_closed)
 			return Outcome::Closed;
 		m_queue.push_back(job);
@@ -107,7 +109,7 @@ void MainThread::Drain()
 	{
 		std::shared_ptr<Job> job;
 		{
-			std::lock_guard<std::mutex> lock(m_mutex);
+			const std::scoped_lock lock(m_mutex);
 			if (m_queue.empty())
 				break;
 			job = std::move(m_queue.front());

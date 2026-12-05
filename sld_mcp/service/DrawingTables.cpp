@@ -90,7 +90,8 @@ namespace
 		if (FAILED(table->GetAnnotation(&annotation)) || !annotation)
 			return false;
 		doc->ClearSelection2(VARIANT_TRUE);
-		VARIANT_BOOL selected = VARIANT_FALSE, deleted = VARIANT_FALSE;
+		VARIANT_BOOL selected = VARIANT_FALSE;
+		VARIANT_BOOL deleted = VARIANT_FALSE;
 		const bool ok = SUCCEEDED(annotation->Select2(VARIANT_FALSE, 0, &selected)) && selected &&
 			SUCCEEDED(ext->DeleteSelection2(0, &deleted)) && deleted;
 		doc->ClearSelection2(VARIANT_TRUE);
@@ -181,7 +182,7 @@ namespace
 	}
 
 	// What a change may need to put back.
-	struct TableState
+	struct TableState // NOLINT(bugprone-exception-escape): MSVC's std::set/map move allocates; only bad_alloc
 	{
 		std::map<std::pair<long, long>, std::string> cells;
 		std::vector<double> widths;
@@ -251,7 +252,8 @@ namespace
 		for (long c = 0; c < columns; ++c)
 		{
 			ATL::CComVariant propertyData;
-			long status = 0, now = 0;
+			long status = 0;
+			long now = 0;
 			if (SUCCEEDED(table->GetColumnType3(c, VARIANT_TRUE, &propertyData, &status, &now)) && now == type)
 				return c;
 		}
@@ -310,14 +312,15 @@ namespace
 		long type = 0;
 		table->get_Type(&type);
 		const bool generated = type == swTableAnnotation_BillOfMaterials || type == swTableAnnotation_HoleChart;
-		long rows = 0, columns = 0;
+		long rows = 0;
+		long columns = 0;
 		table->get_TotalRowCount(&rows);
 		table->get_TotalColumnCount(&columns);
 		const std::string name = TableName(table);
 		// Indices on the wire leave a shown title's row out.
 		const long t = TitleRows(table);
 		rows -= t;
-		ATL::CComQIPtr<IRevisionTableAnnotation> revisions(table);
+		const ATL::CComQIPtr<IRevisionTableAnnotation> revisions(table);
 
 		if (generated && (r.add_rows_size() > 0 || r.delete_rows_size() > 0))
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, name +
@@ -544,7 +547,7 @@ namespace
 		d.drawing->ActivateView(FromUtf8(r.view_name()), &ok);
 		const long bomType = r.bom_type() > 0 ? r.bom_type() : swBomType_TopLevelOnly;
 		ATL::CComPtr<IDispatch> made;
-		HRESULT hr = view->InsertBomTable6(VARIANT_FALSE, t.place.x, t.place.y, t.place.anchor, bomType, configuration,
+		const HRESULT hr = view->InsertBomTable6(VARIANT_FALSE, t.place.x, t.place.y, t.place.anchor, bomType, configuration,
 			ATL::CComBSTR(t.templatePath.c_str()),
 			VARIANT_FALSE, bomType == swBomType_Indented ? swNumberingType_Detailed : swNumberingType_None,
 			VARIANT_FALSE, VARIANT_FALSE, VARIANT_FALSE, &made);
@@ -554,7 +557,8 @@ namespace
 		if (!table)
 			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "SolidWorks didn't add a bill of materials for " +
 				r.view_name() + " (configuration \"" + ToUtf8(configuration) + "\")");
-		long rows = 0, header = 0;
+		long rows = 0;
+		long header = 0;
 		table->get_TotalRowCount(&rows);
 		table->GetHeaderCount(&header);
 		if (rows <= header)
@@ -620,7 +624,7 @@ namespace
 		const long tagType = std::isdigit(static_cast<unsigned char>(start[0])) ? swHoleTable_NumericTags
 			: swHoleTable_AlphaNumericTags;
 		ATL::CComPtr<IDispatch> made;
-		HRESULT hr = view->InsertHoleTable3(VARIANT_FALSE, t.place.x, t.place.y, t.place.anchor, FromUtf8(start),
+		const HRESULT hr = view->InsertHoleTable3(VARIANT_FALSE, t.place.x, t.place.y, t.place.anchor, FromUtf8(start),
 			ATL::CComBSTR(t.templatePath.c_str()), swHoleTableTagOrder_XY, tagType, ATL::CComVariant(), &made);
 		doc->ClearSelection2(VARIANT_TRUE);
 		if (FAILED(hr))
@@ -645,13 +649,13 @@ namespace
 			return grpc::Status(grpc::StatusCode::NOT_FOUND, "the drawing has no sheet named \"" + sheetName + "\"");
 		ATL::CComPtr<IRevisionTableAnnotation> existing;
 		if (SUCCEEDED(sheet->sheet->get_RevisionTable(&existing)) && existing)
-			if (ATL::CComQIPtr<ITableAnnotation> other(existing.p); other)
+			if (const ATL::CComQIPtr<ITableAnnotation> other(existing.p); other)
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, sheetName + " has a revision table already (" +
 					TableName(other) + "): add revisions to it with edit_drawing_table");
 		VARIANT_BOOL ok = VARIANT_FALSE;
 		d.drawing->ActivateView(ATL::CComBSTR(L""), &ok);
 		ATL::CComPtr<IRevisionTableAnnotation> made;
-		HRESULT hr = sheet->sheet->InsertRevisionTable2(VARIANT_FALSE, t.place.x, t.place.y, t.place.anchor,
+		const HRESULT hr = sheet->sheet->InsertRevisionTable2(VARIANT_FALSE, t.place.x, t.place.y, t.place.anchor,
 			ATL::CComBSTR(t.templatePath.c_str()),
 			r.revision_symbol() > 0 ? r.revision_symbol() : static_cast<long>(swRevisionTable_TriangleSymbol),
 			VARIANT_FALSE, &made);
@@ -669,7 +673,7 @@ namespace
 	{
 		VARIANT_BOOL ok = VARIANT_FALSE;
 		d.drawing->ActivateView(ATL::CComBSTR(L""), &ok);
-		HRESULT hr = d.drawing->InsertTableAnnotation2(VARIANT_FALSE, t.place.x, t.place.y, t.place.anchor,
+		const HRESULT hr = d.drawing->InsertTableAnnotation2(VARIANT_FALSE, t.place.x, t.place.y, t.place.anchor,
 			ATL::CComBSTR(t.templatePath.c_str()), r.rows(), r.columns(), &table);
 		if (FAILED(hr))
 			return ComError("IDrawingDoc::InsertTableAnnotation2", hr);
@@ -711,7 +715,7 @@ grpc::Status SolidWorksService::SetupDrawingTable(grpc::ServerContext* context,
 	const bool create = request->name().empty();
 
 	return m_executor.Execute(context, "SetupDrawingTable", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		// Everything is looked up before anything changes.
 		ActiveDrawing d;
 		if (grpc::Status status = GetActiveDrawing(swApp, d); !status.ok())
@@ -787,7 +791,7 @@ grpc::Status SolidWorksService::SetupDrawingTable(grpc::ServerContext* context,
 			grpc::Status status = ApplyTableChange(table, annotation, doc, d.drawing, *request, create, addedRevisions);
 			if (!status.ok())
 			{
-				if (ATL::CComQIPtr<IRevisionTableAnnotation> revisions(table.p); revisions && !create)
+				if (const ATL::CComQIPtr<IRevisionTableAnnotation> revisions(table.p); revisions && !create)
 					for (const long id : addedRevisions)
 					{
 						VARIANT_BOOL ok = VARIANT_FALSE;
@@ -873,8 +877,10 @@ namespace
 		const bool lowerCustom = r.has_lower_content() && r.lower_content() == swBalloonTextCustom;
 		if (!upperCustom && !lowerCustom)
 			return true;
-		long upperStyle = 0, lowerStyle = 0;
-		ATL::CComBSTR upper, lower;
+		long upperStyle = 0;
+		long lowerStyle = 0;
+		ATL::CComBSTR upper;
+		ATL::CComBSTR lower;
 		// The half that isn't custom is written back as read: a failed read would blank it.
 		if (FAILED(note->GetBomBalloonTextStyle(VARIANT_TRUE, &upperStyle)) ||
 			FAILED(note->GetBomBalloonText(VARIANT_TRUE, &upper)) ||
@@ -895,13 +901,13 @@ namespace
 	ATL::CComPtr<IComponent2> ViewComponentNamed(const DrawingViewContext& ctx, const std::string& name,
 		std::vector<std::string>& names)
 	{
-		ATL::CComQIPtr<IAssemblyDoc> assembly(ctx.model.doc.p);
+		const ATL::CComQIPtr<IAssemblyDoc> assembly(ctx.model.doc.p);
 		for (const auto& component : ctx.components)
 		{
 			if (!component)
 				continue;
 			ATL::CComBSTR own;
-			if (ATL::CComPtr<IComponent2> c = assembly ? AssemblyComponentOf(assembly, component) : component)
+			if (const ATL::CComPtr<IComponent2> c = assembly ? AssemblyComponentOf(assembly, component) : component)
 				c->get_Name2(&own);
 			ATL::CComBSTR standIn;
 			component->get_Name2(&standIn);
@@ -921,7 +927,7 @@ grpc::Status SolidWorksService::AddBalloons(grpc::ServerContext* context,
 		return status;
 
 	return m_executor.Execute(context, "AddBalloons", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		ATL::CComQIPtr<IDrawingDoc> drawing;
 		if (grpc::Status status = GetActiveDrawing(swApp, doc, drawing); !status.ok())
@@ -949,12 +955,14 @@ grpc::Status SolidWorksService::AddBalloons(grpc::ServerContext* context,
 			ATL::CComQIPtr<IAssemblyDoc>(ctx.model.doc.p));
 
 		// Positions and the targets' entities, before anything changes.
-		std::vector<std::optional<Eigen::Vector2d>> positions, arrows;
+		std::vector<std::optional<Eigen::Vector2d>> positions;
+		std::vector<std::optional<Eigen::Vector2d>> arrows;
 		for (int i = 0; i < request->targets_size(); ++i)
 		{
 			const auto& t = request->targets(i);
 			const std::string which = "balloon " + std::to_string(i + 1);
-			std::optional<Eigen::Vector2d> at, arrow;
+			std::optional<Eigen::Vector2d> at;
+			std::optional<Eigen::Vector2d> arrow;
 			Eigen::Vector2d p;
 			if (t.has_position())
 			{
@@ -992,7 +1000,7 @@ grpc::Status SolidWorksService::AddBalloons(grpc::ServerContext* context,
 				if (!t.component().empty())
 				{
 					std::vector<std::string> names;
-					ATL::CComPtr<IComponent2> component = ViewComponentNamed(ctx, t.component(), names);
+					const ATL::CComPtr<IComponent2> component = ViewComponentNamed(ctx, t.component(), names);
 					if (!component)
 					{
 						std::string list;
@@ -1038,16 +1046,16 @@ grpc::Status SolidWorksService::AddBalloons(grpc::ServerContext* context,
 				options->put_IgnoreMultiple(request->every_instance() ? VARIANT_FALSE : VARIANT_TRUE);
 				SetBalloonOptions(options.p, *request);
 				ATL::CComVariant notes;
-				HRESULT hr = drawing->AutoBalloon5(options, &notes);
+				const HRESULT hr = drawing->AutoBalloon5(options, &notes);
 				doc->ClearSelection2(VARIANT_TRUE);
 				if (FAILED(hr))
 					return ComError("IDrawingDoc::AutoBalloon5", hr);
 				for (const auto& disp : comvariant::ToDispatches(notes))
-					if (ATL::CComQIPtr<INote> note(disp.p); note)
+					if (const ATL::CComQIPtr<INote> note(disp.p); note)
 					{
 						ATL::CComPtr<IDispatch> a;
 						if (SUCCEEDED(note->GetAnnotation(&a)) && a)
-							made.push_back(ATL::CComPtr<IAnnotation>(ATL::CComQIPtr<IAnnotation>(a.p)));
+							made.emplace_back(ATL::CComQIPtr<IAnnotation>(a.p));
 						if (!SetCustomBalloonText(note, *request))
 							status = grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks didn't take the balloons' custom text");
 					}
@@ -1075,7 +1083,7 @@ grpc::Status SolidWorksService::AddBalloons(grpc::ServerContext* context,
 					}
 					SetBalloonOptions(options.p, *request);
 					ATL::CComPtr<INote> note;
-					HRESULT hr = ext->InsertBOMBalloon2(options, &note);
+					const HRESULT hr = ext->InsertBOMBalloon2(options, &note);
 					doc->ClearSelection2(VARIANT_TRUE);
 					ATL::CComPtr<IDispatch> a;
 					if (FAILED(hr) || !note || FAILED(note->GetAnnotation(&a)) || !a)
@@ -1083,8 +1091,8 @@ grpc::Status SolidWorksService::AddBalloons(grpc::ServerContext* context,
 						status = grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "SolidWorks didn't add " + which);
 						break;
 					}
-					ATL::CComQIPtr<IAnnotation> annotation(a.p);
-					made.push_back(ATL::CComPtr<IAnnotation>(annotation));
+					const ATL::CComQIPtr<IAnnotation> annotation(a.p);
+					made.emplace_back(annotation);
 					if (!SetCustomBalloonText(note, *request))
 						status = grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks didn't take " + which + "'s custom text");
 					else if (positions[i])
@@ -1112,7 +1120,7 @@ grpc::Status SolidWorksService::AddBalloons(grpc::ServerContext* context,
 		for (const auto& s : DrawingSheets(drawing))
 		{
 			for (const auto& table : SheetTables(s))
-				if (ATL::CComQIPtr<IBomTableAnnotation> bom(table.p); bom)
+				if (const ATL::CComQIPtr<IBomTableAnnotation> bom(table.p); bom)
 				{
 					ATL::CComPtr<IBomFeature> feature;
 					ATL::CComBSTR listed;

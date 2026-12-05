@@ -23,7 +23,7 @@ namespace
 		const std::string hint = " -- give a planar face, a reference plane or a default plane";
 		if (pick.kind == Pick::Entity)
 		{
-			ATL::CComQIPtr<IFace2> face(pick.obj.p);
+			const ATL::CComQIPtr<IFace2> face(pick.obj.p);
 			ATL::CComPtr<ISurface> surface;
 			VARIANT_BOOL planar = VARIANT_FALSE;
 			if (face && SUCCEEDED(face->IGetSurface(&surface)) && surface && SUCCEEDED(surface->IsPlane(&planar)) &&
@@ -34,7 +34,7 @@ namespace
 		}
 		if (pick.kind == Pick::Feature)
 		{
-			ATL::CComQIPtr<IFeature> feature(pick.obj.p);
+			const ATL::CComQIPtr<IFeature> feature(pick.obj.p);
 			if (feature && FeatureTypeName(feature) == "RefPlane")
 				return grpc::Status::OK;
 		}
@@ -48,7 +48,7 @@ grpc::Status SolidWorksService::DraftFaces(grpc::ServerContext* context,
 	sld_mcp::v1::DraftFacesResponse* response)
 {
 	const double angle = request->angle();
-	if (!(std::isfinite(angle) && angle > 0.0 && angle < M_PI_2))
+	if (!std::isfinite(angle) || angle <= 0.0 || angle >= M_PI_2)
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "angle must be more than 0 and less than 90 degrees");
 	if (request->faces().empty())
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "give at least one face to draft");
@@ -61,7 +61,7 @@ grpc::Status SolidWorksService::DraftFaces(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "give the neutral plane");
 
 	return m_executor.Execute(context, "DraftFaces", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;

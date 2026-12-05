@@ -72,13 +72,13 @@ namespace sld_mcp::service
 					return false;
 
 			SetVec3(frame.mutable_origin(), modelPoints[0]);
-			sld_mcp::v1::Vec3* axes[3] = {frame.mutable_x_axis(), frame.mutable_y_axis(), frame.mutable_normal()};
+			sld_mcp::v1::Vec3* const axes[3] = {frame.mutable_x_axis(), frame.mutable_y_axis(), frame.mutable_normal()};
 			for (int a = 0; a < 3; ++a)
 			{
 				double d[3];
 				for (int i = 0; i < 3; ++i)
 					d[i] = modelPoints[a + 1][i] - modelPoints[0][i];
-				const double len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+				const double len = std::sqrt((d[0] * d[0]) + (d[1] * d[1]) + (d[2] * d[2]));
 				if (len > 0.0)
 					for (double& v : d)
 						v /= len;
@@ -230,7 +230,8 @@ namespace sld_mcp::service
 		void Load(ISketch* sketch)
 		{
 			m_entries.clear();
-			ATL::CComVariant segments, points;
+			ATL::CComVariant segments;
+			ATL::CComVariant points;
 			if (SUCCEEDED(sketch->GetSketchSegments(&segments)))
 				Add(segments);
 			if (SUCCEEDED(sketch->GetSketchPoints2(&points)))
@@ -238,7 +239,7 @@ namespace sld_mcp::service
 		}
 
 		// The entity `ref` names, or null if the sketch has no such entity.
-		ATL::CComPtr<IDispatch> Find(const sld_mcp::v1::SketchItemRef& ref) const
+		[[nodiscard]] ATL::CComPtr<IDispatch> Find(const sld_mcp::v1::SketchItemRef& ref) const
 		{
 			for (const Entry& e : m_entries)
 				if (e.point == ref.point() && e.id0 == ref.id0() && e.id1 == ref.id1() &&
@@ -247,7 +248,7 @@ namespace sld_mcp::service
 			return nullptr;
 		}
 
-		const std::vector<Entry>& All() const { return m_entries; }
+		[[nodiscard]] const std::vector<Entry>& All() const { return m_entries; }
 
 		// Whether `entity` is one of these segments or points. A relation to
 		// model geometry lists a hidden stand-in segment instead of the edge,
@@ -258,7 +259,8 @@ namespace sld_mcp::service
 		bool Contains(IDispatch* entity) const
 		{
 			bool point = false;
-			long long id0 = 0, id1 = 0;
+			long long id0 = 0;
+			long long id1 = 0;
 			if (!SketchEntityId(entity, point, id0, id1))
 				return false;
 			for (const Entry& e : m_entries)
@@ -271,7 +273,7 @@ namespace sld_mcp::service
 		static long SegmentType(IDispatch* entity)
 		{
 			long type = -1;
-			if (ATL::CComQIPtr<ISketchSegment> segment(entity); segment)
+			if (const ATL::CComQIPtr<ISketchSegment> segment(entity); segment)
 				segment->GetType(&type);
 			return type;
 		}

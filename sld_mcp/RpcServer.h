@@ -37,7 +37,7 @@ public:
 	void Shutdown();
 
 	// The port it listens on.
-	int Port() const { return m_port; }
+	[[nodiscard]] int Port() const { return m_port; }
 
 private:
 	int m_port = 0;

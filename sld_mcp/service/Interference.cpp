@@ -106,7 +106,7 @@ namespace
 		}
 		if (type == swDocDRAWING)
 		{
-			ATL::CComQIPtr<IDrawingDoc> drawing(active.p);
+			const ATL::CComQIPtr<IDrawingDoc> drawing(active.p);
 			if (!drawing)
 				return grpc::Status(grpc::StatusCode::INTERNAL, "active drawing has no IDrawingDoc interface");
 			return DrawingViewAssembly(drawing, viewName, out);
@@ -121,7 +121,7 @@ namespace
 		ATL::CComPtr<IDispatch> disp;
 		ATL::CComBSTR name;
 		if (SUCCEEDED(doc->GetActiveConfiguration(&disp)) && disp)
-			if (ATL::CComQIPtr<IConfiguration> config(disp.p); config)
+			if (const ATL::CComQIPtr<IConfiguration> config(disp.p); config)
 				config->get_Name(&name);
 		return ToUtf8(name);
 	}
@@ -171,11 +171,11 @@ grpc::Status SolidWorksService::CheckInterference(grpc::ServerContext* context,
 	sld_mcp::v1::CheckInterferenceResponse* response)
 {
 	return m_executor.Execute(context, "CheckInterference", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		CheckedAssembly target;
 		if (grpc::Status status = GetCheckedAssembly(swApp, request->view(), target); !status.ok())
 			return status;
-		ATL::CComQIPtr<IAssemblyDoc> assembly(target.doc.p);
+		const ATL::CComQIPtr<IAssemblyDoc> assembly(target.doc.p);
 		if (!assembly)
 			return grpc::Status(grpc::StatusCode::INTERNAL, "the assembly has no IAssemblyDoc interface");
 		ATL::CComPtr<IModelDocExtension> ext;
@@ -186,7 +186,8 @@ grpc::Status SolidWorksService::CheckInterference(grpc::ServerContext* context,
 			return status;
 		PersistIds ids(ext);
 
-		ATL::CComBSTR title, path;
+		ATL::CComBSTR title;
+		ATL::CComBSTR path;
 		target.doc->GetTitle(&title);
 		target.doc->GetPathName(&path);
 		response->mutable_document()->set_title(ToUtf8(title));
@@ -202,9 +203,9 @@ grpc::Status SolidWorksService::CheckInterference(grpc::ServerContext* context,
 		}
 		response->set_checked_components(static_cast<int32_t>(GeometryComponents(assembly, false).size()));
 
-		ShownForCheck shown(swApp, target.doc, target.active);
+		const ShownForCheck shown(swApp, target.doc, target.active);
 		ATL::CComPtr<IInterferenceDetectionMgr> mgr;
-		HRESULT hr = assembly->get_InterferenceDetectionManager(&mgr);
+		const HRESULT hr = assembly->get_InterferenceDetectionManager(&mgr);
 		if (FAILED(hr))
 			return ComError("IAssemblyDoc::InterferenceDetectionManager", hr);
 		if (!mgr)

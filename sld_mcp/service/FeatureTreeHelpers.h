@@ -86,7 +86,7 @@ namespace sld_mcp::service
 	{
 	public:
 		explicit NewFeatureWatch(IModelDoc2* doc);
-		ATL::CComPtr<IFeature> Added() const;
+		[[nodiscard]] ATL::CComPtr<IFeature> Added() const;
 
 	private:
 		IModelDoc2* m_doc;

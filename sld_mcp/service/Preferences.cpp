@@ -12,9 +12,9 @@ grpc::Status SolidWorksService::DocumentPreferences(grpc::ServerContext* context
 	sld_mcp::v1::DocumentPreferencesResponse* response)
 {
 	return m_executor.Execute(context, "DocumentPreferences", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
-		HRESULT hr = swApp->get_IActiveDoc2(&doc);
+		const HRESULT hr = swApp->get_IActiveDoc2(&doc);
 		if (FAILED(hr))
 			return ComError("ISldWorks::IActiveDoc2", hr);
 		if (!doc)
@@ -48,7 +48,7 @@ grpc::Status SolidWorksService::DocumentPreferences(grpc::ServerContext* context
 		std::set<int32_t> ids(request->toggles().begin(), request->toggles().end());
 		for (const auto& [id, value] : request->set_toggles())
 			ids.insert(id);
-		for (int32_t id : ids)
+		for (const int32_t id : ids)
 		{
 			VARIANT_BOOL value = VARIANT_FALSE;
 			if (SUCCEEDED(ext->GetUserPreferenceToggle(id, none, &value)))
@@ -57,7 +57,7 @@ grpc::Status SolidWorksService::DocumentPreferences(grpc::ServerContext* context
 		ids = std::set<int32_t>(request->integers().begin(), request->integers().end());
 		for (const auto& [id, value] : request->set_integers())
 			ids.insert(id);
-		for (int32_t id : ids)
+		for (const int32_t id : ids)
 		{
 			long value = 0;
 			if (SUCCEEDED(ext->GetUserPreferenceInteger(id, none, &value)))
@@ -66,7 +66,7 @@ grpc::Status SolidWorksService::DocumentPreferences(grpc::ServerContext* context
 		ids = std::set<int32_t>(request->doubles().begin(), request->doubles().end());
 		for (const auto& [id, value] : request->set_doubles())
 			ids.insert(id);
-		for (int32_t id : ids)
+		for (const int32_t id : ids)
 		{
 			double value = 0.0;
 			if (SUCCEEDED(ext->GetUserPreferenceDouble(id, none, &value)))

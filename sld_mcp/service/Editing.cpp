@@ -94,7 +94,8 @@ namespace
 	ExtrudeSettings ReadExtrude(IExtrudeFeatureData2* data, bool withReferences)
 	{
 		ExtrudeSettings s;
-		VARIANT_BOOL flag = VARIANT_FALSE, base = VARIANT_FALSE;
+		VARIANT_BOOL flag = VARIANT_FALSE;
+		VARIANT_BOOL base = VARIANT_FALSE;
 		// IsBossFeature is false for the part's first extrude (seen in
 		// SOLIDWORKS 2026); that one is IsBaseExtrude.
 		data->IsBossFeature(&flag);
@@ -178,7 +179,7 @@ namespace
 	grpc::Status ExtrudeDataOf(IFeature* feature, ATL::CComQIPtr<IExtrudeFeatureData2>& data)
 	{
 		ATL::CComPtr<IDispatch> definition;
-		HRESULT hr = feature->GetDefinition(&definition);
+		const HRESULT hr = feature->GetDefinition(&definition);
 		if (FAILED(hr))
 			return ComError("IFeature::GetDefinition", hr);
 		data = definition.p;
@@ -293,14 +294,14 @@ namespace
 		if (!obj)
 			return false;
 		ref.obj = obj;
-		if (ATL::CComQIPtr<IComponent2> component(obj); component)
+		if (const ATL::CComQIPtr<IComponent2> component(obj); component)
 		{
 			ref.component = component;
 			ref.isComponent = true;
 			ref.what = ComponentName(component);
 			return true;
 		}
-		if (ATL::CComQIPtr<IFeature> feature(obj); feature)
+		if (const ATL::CComQIPtr<IFeature> feature(obj); feature)
 		{
 			ref.isFeature = true;
 			ref.what = FeatureName(feature);
@@ -359,10 +360,10 @@ namespace
 	grpc::Status ReadMate(IAssemblyDoc* assembly, PersistIds& ids, IFeature* feature, MateSettings& s)
 	{
 		ATL::CComPtr<IDispatch> specific;
-		HRESULT hr = feature->GetSpecificFeature2(&specific);
+		const HRESULT hr = feature->GetSpecificFeature2(&specific);
 		if (FAILED(hr))
 			return ComError("IFeature::GetSpecificFeature2", hr);
-		ATL::CComQIPtr<IMate2> mate(specific.p);
+		const ATL::CComQIPtr<IMate2> mate(specific.p);
 		if (!mate)
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 				"\"" + FeatureName(feature) + "\" is a " + FeatureTypeName(feature) + " feature, not a mate");
@@ -431,6 +432,7 @@ namespace
 		if (s.newRefs)
 		{
 			std::vector<IDispatch*> objects;
+			objects.reserve(s.refs.size());
 			for (const auto& ref : s.refs)
 				objects.push_back(ref.obj);
 			if (!PutByName(definition, L"EntitiesToMate", comvariant::FromDispatches(objects)))
@@ -484,7 +486,8 @@ grpc::Status SolidWorksService::EditExtrude(grpc::ServerContext* context,
 	sld_mcp::v1::EditExtrudeResponse* response)
 {
 	// Validate before touching SolidWorks.
-	int endCondition = swEndCondBlind, endCondition2 = swEndCondBlind;
+	int endCondition = swEndCondBlind;
+	int endCondition2 = swEndCondBlind;
 	const bool setEnd = request->end_condition() != sld_mcp::v1::END_CONDITION_UNSPECIFIED;
 	const bool setEnd2 = request->end_condition2() != sld_mcp::v1::END_CONDITION_UNSPECIFIED;
 	if ((setEnd && !ToSwEndCondition(request->end_condition(), endCondition)) ||
@@ -494,18 +497,18 @@ grpc::Status SolidWorksService::EditExtrude(grpc::ServerContext* context,
 	if (setEnd2 && IsTwoSided(endCondition2))
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 			"mid plane and through all both are direction 1 end conditions");
-	if ((request->has_depth() && !(std::isfinite(request->depth()) && request->depth() > 0.0)) ||
-		(request->has_depth2() && !(std::isfinite(request->depth2()) && request->depth2() > 0.0)))
+	if ((request->has_depth() && (!std::isfinite(request->depth()) || request->depth() <= 0.0)) ||
+		(request->has_depth2() && (!std::isfinite(request->depth2()) || request->depth2() <= 0.0)))
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "a depth must be positive");
 	if (request->has_draft_angle() &&
-		!(std::isfinite(request->draft_angle()) && request->draft_angle() >= 0.0 && request->draft_angle() < M_PI_2))
+		(!std::isfinite(request->draft_angle()) || request->draft_angle() < 0.0 || request->draft_angle() >= M_PI_2))
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "the draft angle must be 0 to under 90 degrees");
 	const bool anyChange = setEnd || setEnd2 || request->has_depth() || request->has_depth2() ||
 		request->has_reverse_direction() || request->has_draft_angle() || request->has_draft_outward() ||
 		request->has_flip_side_to_cut() || request->has_both_directions();
 
 	return m_executor.Execute(context, "EditExtrude", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -624,7 +627,7 @@ grpc::Status SolidWorksService::EditExtrude(grpc::ServerContext* context,
 		}
 
 		VARIANT_BOOL rebuilt = VARIANT_FALSE;
-		HRESULT hr = doc->EditRebuild3(&rebuilt);
+		const HRESULT hr = doc->EditRebuild3(&rebuilt);
 		if (FAILED(hr))
 			return ComError("IModelDoc2::EditRebuild3", hr);
 
@@ -664,9 +667,9 @@ namespace
 				"give no entities (keep the mated ones) or exactly two");
 		if (entityCount == 2 && r.entity_persist_ids(0) == r.entity_persist_ids(1))
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "the two entities are the same one");
-		if (r.has_distance() && !(std::isfinite(r.distance()) && r.distance() >= 0.0))
+		if (r.has_distance() && (!std::isfinite(r.distance()) || r.distance() < 0.0))
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "the distance must be 0 or more");
-		if (r.has_angle() && !(std::isfinite(r.angle()) && r.angle() >= 0.0 && r.angle() <= M_PI + 1e-9))
+		if (r.has_angle() && (!std::isfinite(r.angle()) || r.angle() < 0.0 || r.angle() > M_PI + 1e-9))
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "the angle must be 0 to 180 degrees");
 		const bool setLimits = r.has_min_limit() || r.has_max_limit();
 		if (setLimits && r.remove_limits())
@@ -750,7 +753,7 @@ namespace
 		}
 		if (target.limited)
 		{
-			if (grpc::Status status = CheckMateLimits(target.type, target.minimum, target.maximum,
+			if (const grpc::Status status = CheckMateLimits(target.type, target.minimum, target.maximum,
 					target.type == swMateANGLE ? target.angle : target.distance); !status.ok())
 				return grpc::Status(status.error_code(), status.error_message() +
 					(r.has_distance() || r.has_angle() ? "" : " -- give a value in the range too"));
@@ -772,11 +775,12 @@ namespace
 			target.newRefs = true;
 			for (int i = 0; i < 2; ++i)
 			{
-				grpc::Status status = ResolveMateRef(e.ext, e.assembly, ids, r.entity_persist_ids(i), target.type, target.refs[i]);
+				const grpc::Status status = ResolveMateRef(e.ext, e.assembly, ids, r.entity_persist_ids(i), target.type, target.refs[i]);
 				if (!status.ok())
 					return grpc::Status(status.error_code(), "entity " + std::to_string(i + 1) + ": " + status.error_message());
 			}
-			const std::string a = ids.Get(target.refs[0].component), b = ids.Get(target.refs[1].component);
+			const std::string a = ids.Get(target.refs[0].component);
+			const std::string b = ids.Get(target.refs[1].component);
 			if (!a.empty() && a == b)
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 					"both entities are on \"" + ComponentName(target.refs[0].component) + "\" -- a mate joins two "
@@ -787,7 +791,8 @@ namespace
 			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
 				"SolidWorks didn't hand out \"" + name + "\"'s mated entities (a lost reference? see "
 				"diagnose_model) -- give the two entities to mate");
-		const bool lockNow = before.type == swMateLOCK, lockAfter = target.type == swMateLOCK;
+		const bool lockNow = before.type == swMateLOCK;
+		const bool lockAfter = target.type == swMateLOCK;
 		if (lockAfter && !lockNow)
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 				"a lock mate takes two components -- give them as the entities");
@@ -812,7 +817,7 @@ namespace
 		if (!SetSuppressed(feature, true))
 			return grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks wouldn't suppress \"" + name + "\"");
 		ATL::CComPtr<IFeature> created;
-		grpc::Status status = CreateMate(doc, e.assembly, target, created);
+		const grpc::Status status = CreateMate(doc, e.assembly, target, created);
 		if (!status.ok())
 		{
 			SetSuppressed(feature, false);
@@ -820,7 +825,8 @@ namespace
 			return grpc::Status(status.error_code(), "\"" + name + "\" is unchanged: " + status.error_message());
 		}
 		doc->ClearSelection2(VARIANT_TRUE);
-		VARIANT_BOOL selected = VARIANT_FALSE, deleted = VARIANT_FALSE;
+		VARIANT_BOOL selected = VARIANT_FALSE;
+		VARIANT_BOOL deleted = VARIANT_FALSE;
 		if (SUCCEEDED(feature->Select2(VARIANT_FALSE, 0, &selected)) && selected)
 			e.ext->DeleteSelection2(0, &deleted);
 		doc->ClearSelection2(VARIANT_TRUE);
@@ -876,7 +882,7 @@ namespace
 				"kind of mate can't take, or a change that conflicts with other mates");
 		}
 		VARIANT_BOOL rebuilt = VARIANT_FALSE;
-		HRESULT hr = doc->EditRebuild3(&rebuilt);
+		const HRESULT hr = doc->EditRebuild3(&rebuilt);
 		if (FAILED(hr))
 			return ComError("IModelDoc2::EditRebuild3", hr);
 
@@ -914,11 +920,11 @@ grpc::Status SolidWorksService::EditMate(grpc::ServerContext* context,
 		return status;
 
 	return m_executor.Execute(context, "EditMate", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditableAssembly(swApp, doc); !status.ok())
 			return status;
-		ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p);
+		const ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p);
 		if (!assembly)
 			return grpc::Status(grpc::StatusCode::INTERNAL, "active assembly has no IAssemblyDoc interface");
 		ATL::CComPtr<IModelDocExtension> ext;

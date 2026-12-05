@@ -5,13 +5,14 @@
 // else (the gRPC server the Rust MCP server connects to) hangs off of this.
 #pragma once
 
-#include "resource.h"
+#include "Resource.h"
 #include <memory>
 
 class RpcServer;
 class InstanceFile;
 class MainThread;
 
+// NOLINTNEXTLINE(cppcoreguidelines-virtual-class-destructor): ATL deletes it as CComObject<CSwAddin>.
 class ATL_NO_VTABLE CSwAddin :
 	public ATL::CComObjectRootEx<ATL::CComSingleThreadModel>,
 	public ATL::CComCoClass<CSwAddin, &CLSID_SwMcpAddin>,

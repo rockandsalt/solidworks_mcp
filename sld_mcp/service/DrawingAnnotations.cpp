@@ -46,7 +46,7 @@ namespace
 		if (FAILED(annotation->GetType(&type)) || type != swDisplayDimension ||
 			FAILED(annotation->GetSpecificAnnotation(&specific)) || !specific)
 			return {};
-		ATL::CComQIPtr<IDisplayDimension> display(specific.p);
+		const ATL::CComQIPtr<IDisplayDimension> display(specific.p);
 		ATL::CComPtr<IDimension> dim;
 		ATL::CComBSTR full;
 		if (!display || FAILED(display->GetDimension2(0, &dim)) || !dim || FAILED(dim->get_FullName(&full)))
@@ -63,7 +63,7 @@ namespace
 		ATL::CComPtr<IView> view;
 		std::string fullName;  // a dimension's
 
-		std::string Where() const
+		[[nodiscard]] std::string Where() const
 		{
 			return (fullName.empty() ? std::string() : fullName + " in ") +
 				(view ? ViewName(view) + " on " : std::string()) + sheetName;
@@ -135,7 +135,7 @@ namespace
 		ATL::CComPtr<IDispatch> specific;
 		if (FAILED(annotation->GetType(&type)) || type != swNote || FAILED(annotation->GetSpecificAnnotation(&specific)))
 			return {};
-		ATL::CComQIPtr<INote> note(specific.p);
+		const ATL::CComQIPtr<INote> note(specific.p);
 		return ATL::CComPtr<INote>(note);
 	}
 
@@ -157,7 +157,7 @@ namespace
 		ATL::CComPtr<IDispatch> disp;
 		if (FAILED(doc->GetLayerManager(&disp)) || !disp)
 			return names;
-		ATL::CComQIPtr<ILayerMgr> layers(disp.p);
+		const ATL::CComQIPtr<ILayerMgr> layers(disp.p);
 		ATL::CComVariant list;
 		if (layers && SUCCEEDED(layers->GetLayerList(&list)))
 			for (const auto& name : comvariant::ToBstrs(list))
@@ -279,10 +279,12 @@ namespace
 			// Read back.
 			ATL::CComPtr<IDispatch> afterDisp;
 			annotation->GetTextFormat(0, &afterDisp);
-			ATL::CComQIPtr<ITextFormat> after(afterDisp.p);
+			const ATL::CComQIPtr<ITextFormat> after(afterDisp.p);
 			double height = 0.0;
 			ATL::CComBSTR font;
-			VARIANT_BOOL bold = VARIANT_FALSE, italic = VARIANT_FALSE, underline = VARIANT_FALSE;
+			VARIANT_BOOL bold = VARIANT_FALSE;
+			VARIANT_BOOL italic = VARIANT_FALSE;
+			VARIANT_BOOL underline = VARIANT_FALSE;
 			if (after)
 			{
 				after->get_CharHeight(&height);
@@ -334,7 +336,8 @@ namespace
 		{
 			ATL::CComPtr<IDispatch> format;
 			annotation->GetTextFormat(0, &format);
-			VARIANT_BOOL ok = VARIANT_FALSE, useDoc = VARIANT_FALSE;
+			VARIANT_BOOL ok = VARIANT_FALSE;
+			VARIANT_BOOL useDoc = VARIANT_FALSE;
 			annotation->SetTextFormat(0, VARIANT_TRUE, format, &ok);
 			if (FAILED(annotation->GetUseDocTextFormat(0, &useDoc)) || !useDoc)
 				return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
@@ -347,7 +350,8 @@ namespace
 		{
 			long current = 0;
 			annotation->GetLeaderStyle(&current);
-			VARIANT_BOOL leader = VARIANT_FALSE, smart = VARIANT_TRUE;
+			VARIANT_BOOL leader = VARIANT_FALSE;
+			VARIANT_BOOL smart = VARIANT_TRUE;
 			annotation->GetLeader(&leader);
 			annotation->GetSmartArrowHeadStyle(&smart);
 			const long style = c.leaderStyle.value_or(leader ? BaseLeaderStyle(current) : static_cast<long>(swNO_LEADER));
@@ -368,7 +372,8 @@ namespace
 				annotation->GetLeaderCount(&count);
 				for (long i = 0; i < count; ++i)
 				{
-					long ignored = 0, now = -1;
+					long ignored = 0;
+					long now = -1;
 					annotation->SetArrowHeadStyleAtIndex(i, *c.arrow, &ignored);
 					if (FAILED(annotation->GetArrowHeadStyleAtIndex(i, &now)) || now != *c.arrow)
 						return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
@@ -424,7 +429,9 @@ namespace
 				if (SUCCEEDED(doc->get_ISelectionManager(&selections)) && selections)
 					selections->CreateSelectData(&data);
 				doc->ClearSelection2(VARIANT_TRUE);
-				VARIANT_BOOL noteSelected = VARIANT_FALSE, viewSelected = VARIANT_FALSE, ok = VARIANT_FALSE;
+				VARIANT_BOOL noteSelected = VARIANT_FALSE;
+				VARIANT_BOOL viewSelected = VARIANT_FALSE;
+				VARIANT_BOOL ok = VARIANT_FALSE;
 				annotation->Select3(VARIANT_FALSE, data, &noteSelected);
 				ext->SelectByID2(FromUtf8(viewName), ATL::CComBSTR(L"DRAWINGVIEW"), 0.0, 0.0, 0.0, VARIANT_TRUE, 0,
 					nullptr, swSelectOptionDefault, &viewSelected);
@@ -500,7 +507,7 @@ namespace
 					if (FAILED(a->GetType(&type)) || type != swDisplayDimension ||
 						FAILED(a->GetSpecificAnnotation(&specific)) || !specific)
 						continue;
-					ATL::CComQIPtr<IDisplayDimension> display(specific.p);
+					const ATL::CComQIPtr<IDisplayDimension> display(specific.p);
 					ATL::CComPtr<IDimension> dim;
 					ATL::CComBSTR full;
 					if (!display || FAILED(display->GetDimension2(0, &dim)) || !dim || FAILED(dim->get_FullName(&full)))
@@ -633,7 +640,7 @@ namespace
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "unknown leader style " + std::to_string(r.leader_style()));
 		if (r.has_arrow() && (r.arrow() < swOPEN_ARROWHEAD || r.arrow() > swSMART_ARROWHEAD))
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "unknown arrow style " + std::to_string(r.arrow()));
-		if (s.has_text_height() && !(s.text_height() > 0.0 && s.text_height() < 1.0))
+		if (s.has_text_height() && (!std::isfinite(s.text_height()) || s.text_height() <= 0.0 || s.text_height() >= 1.0))
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "the text height must be above 0 (meters)");
 		if (s.document_font() && (s.has_text_height() || s.has_font() || s.has_bold() || s.has_italic() || s.has_underline()))
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "document_font replaces the font settings; give one or the other");
@@ -893,11 +900,11 @@ namespace
 		}
 		const ATL::CComBSTR text = change.text ? FromUtf8(*change.text) : before.text;
 		ATL::CComPtr<IDispatch> noteDisp;
-		HRESULT hr = doc->InsertNote(text, &noteDisp);
+		const HRESULT hr = doc->InsertNote(text, &noteDisp);
 		doc->ClearSelection2(VARIANT_TRUE);
 		if (FAILED(hr))
 			return ComError("IModelDoc2::InsertNote", hr);
-		ATL::CComQIPtr<INote> made(noteDisp.p);
+		const ATL::CComQIPtr<INote> made(noteDisp.p);
 		ATL::CComPtr<IDispatch> annotationDisp;
 		if (made && SUCCEEDED(made->GetAnnotation(&annotationDisp)) && annotationDisp)
 			annotation = ATL::CComQIPtr<IAnnotation>(annotationDisp.p);
@@ -1038,7 +1045,7 @@ grpc::Status SolidWorksService::SetupDrawingAnnotation(grpc::ServerContext* cont
 	const bool create = request->name().empty();
 
 	return m_executor.Execute(context, "SetupDrawingAnnotation", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		// Everything is looked up before anything changes.
 		ActiveDrawing d;
 		if (grpc::Status status = GetActiveDrawing(swApp, d); !status.ok())
@@ -1165,7 +1172,7 @@ grpc::Status SolidWorksService::DeleteDrawingAnnotations(grpc::ServerContext* co
 			"give between 1 and " + std::to_string(kMaxDeletedAnnotations) + " annotation names");
 
 	return m_executor.Execute(context, "DeleteDrawingAnnotations", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		ATL::CComQIPtr<IDrawingDoc> drawing;
 		long modelType = swDocNONE;

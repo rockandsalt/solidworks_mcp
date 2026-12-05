@@ -36,7 +36,7 @@ namespace sld_mcp::service
 		std::reverse(args.begin(), args.end());
 		DISPID putId = DISPID_PROPERTYPUT;
 		DISPPARAMS params = { args.empty() ? nullptr : static_cast<VARIANT*>(args.data()), put ? &putId : nullptr,
-			static_cast<UINT>(args.size()), put ? 1u : 0u };
+			static_cast<UINT>(args.size()), put ? 1U : 0U };
 		return SUCCEEDED(obj->Invoke(id, IID_NULL, LOCALE_USER_DEFAULT,
 			put ? DISPATCH_PROPERTYPUT : DISPATCH_METHOD | DISPATCH_PROPERTYGET, &params, result, nullptr, nullptr));
 	}
@@ -50,7 +50,7 @@ namespace sld_mcp::service
 		ATL::CComBSTR configName;
 		if (FAILED(doc->GetActiveConfiguration(&configDisp)) || !configDisp)
 			return {};
-		if (ATL::CComQIPtr<IConfiguration> config(configDisp.p); !config || FAILED(config->get_Name(&configName)))
+		if (const ATL::CComQIPtr<IConfiguration> config(configDisp.p); !config || FAILED(config->get_Name(&configName)))
 			return {};
 		ATL::CComPtr<IDimXpertManager> manager;
 		if (FAILED(ext->get_DimXpertManager(configName, create ? VARIANT_TRUE : VARIANT_FALSE, &manager)) || !manager)
@@ -78,7 +78,8 @@ namespace sld_mcp::service
 		if (FAILED(dimXpertAnnotation->GetIDsOfNames(IID_NULL, names, 1, LOCALE_USER_DEFAULT, &id)))
 			return;
 		// Two out parameters (Upper, Lower), passed last first.
-		double upper = 0.0, lower = 0.0;
+		double upper = 0.0;
+		double lower = 0.0;
 		VARIANT args[2];
 		args[0].vt = VT_BYREF | VT_R8;
 		args[0].pdblVal = &lower;
@@ -112,7 +113,7 @@ namespace sld_mcp::service
 		std::set<IUnknown*> seen;  // identities; `alive` keeps them from being reused
 		std::vector<ATL::CComPtr<IUnknown>> alive;
 		auto add = [&](IUnknown* obj) {
-			ATL::CComQIPtr<IAnnotation> annotation(obj);
+			const ATL::CComQIPtr<IAnnotation> annotation(obj);
 			if (!annotation)
 				return;
 			ATL::CComPtr<IUnknown> identity;
@@ -126,7 +127,7 @@ namespace sld_mcp::service
 				truncated = true;
 				return;
 			}
-			out.push_back(ATL::CComPtr<IAnnotation>(annotation));
+			out.emplace_back(annotation);
 		};
 
 		ATL::CComVariant all;
@@ -138,7 +139,7 @@ namespace sld_mcp::service
 		if (SUCCEEDED(ext->get_AnnotationViews(&views)))
 			for (const auto& disp : comvariant::ToDispatches(views))
 			{
-				ATL::CComQIPtr<IAnnotationView> view(disp.p);
+				const ATL::CComQIPtr<IAnnotationView> view(disp.p);
 				ATL::CComVariant annotations;
 				if (view && SUCCEEDED(view->get_Annotations(&annotations)))
 					for (const auto& a : comvariant::ToDispatches(annotations))
@@ -171,13 +172,13 @@ namespace sld_mcp::service
 		sld_mcp::v1::AttachedEntity* out)
 	{
 		auto kind = sld_mcp::v1::ATTACHED_KIND_OTHER;
-		if (ATL::CComQIPtr<IFace2> face(obj); face)
+		if (const ATL::CComQIPtr<IFace2> face(obj); face)
 			kind = sld_mcp::v1::ATTACHED_KIND_FACE;
-		else if (ATL::CComQIPtr<IEdge> edge(obj); edge)
+		else if (const ATL::CComQIPtr<IEdge> edge(obj); edge)
 			kind = sld_mcp::v1::ATTACHED_KIND_EDGE;
-		else if (ATL::CComQIPtr<IVertex> vertex(obj); vertex)
+		else if (const ATL::CComQIPtr<IVertex> vertex(obj); vertex)
 			kind = sld_mcp::v1::ATTACHED_KIND_VERTEX;
-		else if (ATL::CComQIPtr<IFeature> feature(obj); feature)
+		else if (const ATL::CComQIPtr<IFeature> feature(obj); feature)
 			kind = sld_mcp::v1::ATTACHED_KIND_FEATURE;
 		out->set_kind(kind);
 		if (kind != sld_mcp::v1::ATTACHED_KIND_OTHER)
@@ -257,11 +258,13 @@ namespace sld_mcp::service
 		// The text of the first <tag>...</tag> in `xml`; empty if none.
 		std::string XmlText(const std::string& xml, const std::string& tag)
 		{
-			const std::string open = "<" + tag + ">", close = "</" + tag + ">";
+			const std::string open = "<" + tag + ">";
+			const std::string close = "</" + tag + ">";
 			const size_t start = xml.find(open);
 			if (start == std::string::npos)
 				return {};
-			const size_t from = start + open.size(), end = xml.find(close, from);
+			const size_t from = start + open.size();
+			const size_t end = xml.find(close, from);
 			return end == std::string::npos ? std::string() : xml.substr(from, end - from);
 		}
 
@@ -293,7 +296,7 @@ namespace sld_mcp::service
 			ATL::CComPtr<IDispatch> frameDisp;
 			if (FAILED(gtol->GetFrame(index, &frameDisp)) || !frameDisp)
 				continue;
-			ATL::CComQIPtr<IGtolFrame> frame(frameDisp.p);
+			const ATL::CComQIPtr<IGtolFrame> frame(frameDisp.p);
 			ATL::CComBSTR xmlBstr;
 			if (frame && SUCCEEDED(frame->GetSymbolXml(&xmlBstr)))
 				if (std::string xml = ToUtf8(xmlBstr); xml.find("<GtolFrame>") != std::string::npos)
@@ -326,7 +329,8 @@ namespace sld_mcp::service
 	{
 		// Reads one row of the frame; false if there's nothing in it.
 		auto readFrame = [&](short frame) {
-			ATL::CComVariant valuesVar, symbolsVar;
+			ATL::CComVariant valuesVar;
+			ATL::CComVariant symbolsVar;
 			std::vector<ATL::CComBSTR> values;
 			std::vector<long long> symbols;
 			if (SUCCEEDED(gtol->GetFrameValues(frame, &valuesVar)))
@@ -416,9 +420,9 @@ namespace sld_mcp::service
 			if (SUCCEEDED(annotation->get_Owner(&disp)) && disp)
 			{
 				ATL::CComBSTR name;
-				if (ATL::CComQIPtr<IView> view(disp.p); view && SUCCEEDED(view->GetName2(&name)))
-					*ownerName = ToUtf8(name);
-				else if (ATL::CComQIPtr<ISheet> sheet(disp.p); sheet && SUCCEEDED(sheet->GetName(&name)))
+				const ATL::CComQIPtr<IView> view(disp.p);
+				const ATL::CComQIPtr<ISheet> sheet(disp.p);
+				if ((view && SUCCEEDED(view->GetName2(&name))) || (sheet && SUCCEEDED(sheet->GetName(&name))))
 					*ownerName = ToUtf8(name);
 				else
 				{
@@ -463,7 +467,7 @@ namespace sld_mcp::service
 	{
 		ATL::CComPtr<IDispatch> formatDisp;
 		if (SUCCEEDED(annotation->GetTextFormat(0, &formatDisp)) && formatDisp)
-			if (ATL::CComQIPtr<ITextFormat> format(formatDisp.p); format)
+			if (const ATL::CComQIPtr<ITextFormat> format(formatDisp.p); format)
 			{
 				double height = 0.0;
 				if (SUCCEEDED(format->get_CharHeight(&height)))
@@ -514,7 +518,8 @@ namespace sld_mcp::service
 		if (FAILED(note->IsBomBalloon(&bom)) || !bom)
 			return;
 		auto* out = info->mutable_balloon();
-		ATL::CComBSTR upper, lower;
+		ATL::CComBSTR upper;
+		ATL::CComBSTR lower;
 		if (SUCCEEDED(note->GetBomBalloonText(VARIANT_TRUE, &upper)))
 			out->set_upper_text(ToUtf8(upper));
 		if (SUCCEEDED(note->GetBomBalloonText(VARIANT_FALSE, &lower)))
@@ -533,7 +538,7 @@ namespace sld_mcp::service
 			for (const auto& disp : comvariant::ToDispatches(attached))
 			{
 				ATL::CComPtr<IComponent2> component;
-				if (ATL::CComQIPtr<IEntity> entity(disp.p); entity)
+				if (const ATL::CComQIPtr<IEntity> entity(disp.p); entity)
 				{
 					ATL::CComPtr<IDispatch> c;
 					if (SUCCEEDED(entity->GetComponent(&c)) && c)
@@ -710,7 +715,7 @@ namespace sld_mcp::service
 		switch (type)
 		{
 		case swDisplayDimension:
-			if (ATL::CComQIPtr<IDisplayDimension> display(specific.p); display)
+			if (const ATL::CComQIPtr<IDisplayDimension> display(specific.p); display)
 			{
 				DescribeAnnotationDimension(display, ids.Extension(), info->mutable_dimension());
 				ATL::CComBSTR all;
@@ -729,7 +734,7 @@ namespace sld_mcp::service
 						ATL::CComBSTR shownName;
 						if (!InvokeByName(candidate, L"GetDisplayEntity", shown) || shown.vt != VT_DISPATCH)
 							continue;
-						if (ATL::CComQIPtr<IAnnotation> other(shown.pdispVal);
+						if (const ATL::CComQIPtr<IAnnotation> other(shown.pdispVal);
 							other && SUCCEEDED(other->GetName(&shownName)) && ToUtf8(shownName) == info->name())
 						{
 							DescribeDimXpertLimits(candidate, info->mutable_dimension());
@@ -739,14 +744,14 @@ namespace sld_mcp::service
 			}
 			break;
 		case swGTol:
-			if (ATL::CComQIPtr<IGtol> gtol(specific.p); gtol)
+			if (const ATL::CComQIPtr<IGtol> gtol(specific.p); gtol)
 			{
 				DescribeGtol(gtol, info->mutable_gtol());
 				AddIndexedTexts(gtol.p, info);
 			}
 			break;
 		case swDatumTag:
-			if (ATL::CComQIPtr<IDatumTag> datum(specific.p); datum)
+			if (const ATL::CComQIPtr<IDatumTag> datum(specific.p); datum)
 			{
 				ATL::CComBSTR label;
 				if (SUCCEEDED(datum->GetLabel(&label)))
@@ -754,26 +759,26 @@ namespace sld_mcp::service
 			}
 			break;
 		case swDatumTargetSym:
-			if (ATL::CComQIPtr<IDatumTargetSym> target(specific.p); target)
+			if (const ATL::CComQIPtr<IDatumTargetSym> target(specific.p); target)
 				AddIndexedTexts(target.p, info);
 			break;
 		case swSFSymbol:
-			if (ATL::CComQIPtr<ISFSymbol> finish(specific.p); finish)
+			if (const ATL::CComQIPtr<ISFSymbol> finish(specific.p); finish)
 			{
 				AddIndexedTexts(finish.p, info);
 				DescribeSurfaceFinish(finish, info->mutable_surface_finish());
 			}
 			break;
 		case swWeldSymbol:
-			if (ATL::CComQIPtr<IWeldSymbol> weld(specific.p); weld)
+			if (const ATL::CComQIPtr<IWeldSymbol> weld(specific.p); weld)
 				DescribeWeld(weld, info->mutable_weld());
 			break;
 		case swCenterMarkSym:
-			if (ATL::CComQIPtr<ICenterMark> mark(specific.p); mark)
+			if (const ATL::CComQIPtr<ICenterMark> mark(specific.p); mark)
 				DescribeCenterMark(mark, info->mutable_center_mark());
 			break;
 		case swNote:
-			if (ATL::CComQIPtr<INote> note(specific.p); note)
+			if (const ATL::CComQIPtr<INote> note(specific.p); note)
 			{
 				ATL::CComBSTR text;
 				if (SUCCEEDED(note->GetText(&text)))
@@ -828,7 +833,7 @@ namespace sld_mcp::service
 		{
 			std::string out;
 			bool code = false;
-			for (char c : value)
+			for (const char c : value)
 			{
 				if (c == '<')
 					code = true;
@@ -856,7 +861,8 @@ namespace sld_mcp::service
 		// Whether row `number` of the frame reads back as `f`.
 		bool FrameReadsBack(IGtol* gtol, short number, const sld_mcp::v1::GtolFrame& f, std::string& why)
 		{
-			ATL::CComVariant symbolsVar, valuesVar;
+			ATL::CComVariant symbolsVar;
+			ATL::CComVariant valuesVar;
 			gtol->GetFrameSymbols(number, &symbolsVar);
 			gtol->GetFrameValues(number, &valuesVar);
 			const std::vector<long long> s = comvariant::ToInt64s(symbolsVar);
@@ -898,7 +904,7 @@ namespace sld_mcp::service
 			for (int i = 0; i < spec.frames_size(); ++i)
 			{
 				const sld_mcp::v1::GtolFrame& f = spec.frames(i);
-				const short number = static_cast<short>(i + 1);
+				const auto number = static_cast<short>(i + 1);
 				// SetFrameSymbols takes swGtolGeomCharSymbol_e / swGtolMatCondition_e;
 				// SetFrameSymbols2 the symbol library's codes ("<GTOL-POSI>"), and
 				// echoes unknown ones back while the frame shows nothing (probed
@@ -909,8 +915,11 @@ namespace sld_mcp::service
 					static_cast<short>(DatumCondition(f, 1)), static_cast<short>(DatumCondition(f, 2)));
 				// SetFrameValues2 returned false and changed nothing on a new frame
 				// (probed 2026-10-24); SetFrameValues works. 2 is the fallback.
-				const ATL::CComBSTR tol1 = FromUtf8(f.tolerance1()), tol2 = FromUtf8(f.tolerance2()),
-					d1 = FromUtf8(Datum(f, 0)), d2 = FromUtf8(Datum(f, 1)), d3 = FromUtf8(Datum(f, 2));
+				const ATL::CComBSTR tol1 = FromUtf8(f.tolerance1());
+				const ATL::CComBSTR tol2 = FromUtf8(f.tolerance2());
+				const ATL::CComBSTR d1 = FromUtf8(Datum(f, 0));
+				const ATL::CComBSTR d2 = FromUtf8(Datum(f, 1));
+				const ATL::CComBSTR d3 = FromUtf8(Datum(f, 2));
 				gtol->SetFrameValues(number, tol1, tol2, d1, d2, d3);
 				std::string why;
 				if (!FrameReadsBack(gtol, number, f, why))
@@ -1020,7 +1029,7 @@ namespace sld_mcp::service
 				FAILED(annotation->GetSpecificAnnotation(&specific)) || !specific)
 				continue;
 			ATL::CComBSTR label;
-			if (ATL::CComQIPtr<IDatumTag> datum(specific.p); datum && SUCCEEDED(datum->GetLabel(&label)))
+			if (const ATL::CComQIPtr<IDatumTag> datum(specific.p); datum && SUCCEEDED(datum->GetLabel(&label)))
 				labels.push_back(ToUtf8(label));
 		}
 		return labels;
@@ -1060,14 +1069,15 @@ namespace sld_mcp::service
 		{
 			const ATL::CComBSTR none(L"");
 			ATL::CComPtr<ISFSymbol> symbol;
-			HRESULT hr = ext->InsertSurfaceFinishSymbol3(s.symbol_type(), s.no_leader() ? swNO_LEADER : swSTRAIGHT, at.x(), at.y(), at.z(),
+			const HRESULT hr = ext->InsertSurfaceFinishSymbol3(s.symbol_type(), s.no_leader() ? swNO_LEADER : swSTRAIGHT, at.x(), at.y(), at.z(),
 				s.lay(), swCLOSED_ARROWHEAD, none, none, none, none, none, none, none, &symbol);
 			if (FAILED(hr))
 				return ComError("IModelDocExtension::InsertSurfaceFinishSymbol3", hr);
 			ATL::CComPtr<IAnnotation> annotation;
 			if (!symbol || FAILED(symbol->IGetAnnotation(&annotation)) || !annotation)
 				return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "SolidWorks didn't add the surface finish symbol");
-			long type = -1, lay = -1;
+			long type = -1;
+			long lay = -1;
 			symbol->GetSymbolType(&type);
 			symbol->GetDirectionOfLay(&lay);
 			grpc::Status status = grpc::Status::OK;
@@ -1134,10 +1144,10 @@ namespace sld_mcp::service
 			ATL::CComPtr<IAnnotation>& out)
 		{
 			ATL::CComPtr<IDispatch> made;
-			HRESULT hr = doc->InsertWeldSymbol3(&made);
+			const HRESULT hr = doc->InsertWeldSymbol3(&made);
 			if (FAILED(hr))
 				return ComError("IModelDoc2::InsertWeldSymbol3", hr);
-			ATL::CComQIPtr<IWeldSymbol> symbol(made.p);
+			const ATL::CComQIPtr<IWeldSymbol> symbol(made.p);
 			ATL::CComPtr<IAnnotation> annotation;
 			if (!symbol || FAILED(symbol->IGetAnnotation(&annotation)) || !annotation)
 				// Null with nothing selected (seen 2026-11-01).
@@ -1161,17 +1171,17 @@ namespace sld_mcp::service
 		if (symbol.has_weld())
 			return InsertWeld(doc, ext, symbol.weld(), out);
 		ATL::CComPtr<IDispatch> made;
-		HRESULT hr = symbol.has_datum() ? doc->InsertDatumTag2(&made) : doc->InsertGtol(&made);
+		const HRESULT hr = symbol.has_datum() ? doc->InsertDatumTag2(&made) : doc->InsertGtol(&made);
 		if (FAILED(hr))
 			return ComError(symbol.has_datum() ? "IModelDoc2::InsertDatumTag2" : "IModelDoc2::InsertGtol", hr);
 		ATL::CComPtr<IDispatch> annotationDisp;
-		ATL::CComQIPtr<IGtol> gtol(made.p);
-		ATL::CComQIPtr<IDatumTag> datum(made.p);
+		const ATL::CComQIPtr<IGtol> gtol(made.p);
+		const ATL::CComQIPtr<IDatumTag> datum(made.p);
 		if (gtol)
 			gtol->GetAnnotation(&annotationDisp);
 		else if (datum)
 			datum->GetAnnotation(&annotationDisp);
-		ATL::CComQIPtr<IAnnotation> annotation(annotationDisp.p);
+		const ATL::CComQIPtr<IAnnotation> annotation(annotationDisp.p);
 		if (!annotation)
 			// A datum symbol needs something selected to go on (null without).
 			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, symbol.has_datum()
@@ -1207,7 +1217,7 @@ namespace sld_mcp::service
 			return false;
 		// A frame on a drawing dimension reports IsAttached false and one
 		// attached entity (seen 2026-10-24).
-		if (ATL::CComQIPtr<IGtol> gtol(specific.p); gtol)
+		if (const ATL::CComQIPtr<IGtol> gtol(specific.p); gtol)
 		{
 			VARIANT_BOOL attached = VARIANT_FALSE;
 			if (SUCCEEDED(gtol->IsAttached(&attached)) && attached)

@@ -19,7 +19,7 @@ namespace
 	grpc::Status WithSelections(IModelDoc2* doc, Data* data, const char* what, Read read)
 	{
 		VARIANT_BOOL access = VARIANT_FALSE;
-		if (HRESULT hr = data->AccessSelections(doc, nullptr, &access); FAILED(hr))
+		if (const HRESULT hr = data->AccessSelections(doc, nullptr, &access); FAILED(hr))
 			return ComError(what, hr);
 		read();
 		data->ReleaseSelectionAccess();
@@ -111,7 +111,8 @@ namespace
 		data->get_TangentPropagation(&flag);
 		out->set_tangent_propagation(On(flag));
 		return WithSelections(doc, data, "IChamferFeatureData2::AccessSelections", [&] {
-			ATL::CComVariant edges, faces;
+			ATL::CComVariant edges;
+			ATL::CComVariant faces;
 			if (SUCCEEDED(data->get_Edges(&edges)))
 				for (const auto& edge : comvariant::ToDispatches(edges))
 					if (std::string id = ids.Get(edge); !id.empty())
@@ -139,7 +140,8 @@ namespace
 		data->get_Direction(&direction);
 		out->set_outward(direction != 0);
 		return WithSelections(doc, data, "IShellFeatureData::AccessSelections", [&] {
-			ATL::CComVariant removed, walls;
+			ATL::CComVariant removed;
+			ATL::CComVariant walls;
 			if (SUCCEEDED(data->get_FacesRemoved(&removed)))
 				AddPersistIds(ids, removed, out->mutable_removed_faces());
 			if (SUCCEEDED(data->get_MultipleThicknessFaces(&walls)))
@@ -228,7 +230,8 @@ namespace
 		data->get_EndTangencyType(&tangency);
 		out->set_end_tangency(tangency);
 		return WithSelections(doc, data, "ILoftFeatureData::AccessSelections", [&] {
-			ATL::CComVariant profiles, guides;
+			ATL::CComVariant profiles;
+			ATL::CComVariant guides;
 			if (SUCCEEDED(data->get_Profiles(&profiles)))
 				for (const auto& profile : comvariant::ToDispatches(profiles))
 					out->add_profiles(ReferenceWhat(profile));
@@ -324,32 +327,32 @@ namespace
 		IDispatch* d = definition.p;
 		if (ATL::CComQIPtr<IExtrudeFeatureData2>(d))
 			return DescribeExtrudeDefinition(feature, out->mutable_extrude());
-		if (ATL::CComQIPtr<IRevolveFeatureData2> data(d); data)
+		if (const ATL::CComQIPtr<IRevolveFeatureData2> data(d); data)
 			return ReadRevolve(doc, ids, feature, data, out->mutable_revolve());
 		if (ATL::CComQIPtr<ISweepFeatureData>(d))
 			return DescribeSweepDefinition(doc, feature, out->mutable_sweep());
-		if (ATL::CComQIPtr<ILoftFeatureData> data(d); data)
+		if (const ATL::CComQIPtr<ILoftFeatureData> data(d); data)
 			return ReadLoft(doc, feature, data, out->mutable_loft());
 		if (ATL::CComQIPtr<ISimpleFilletFeatureData2>(d))
 			return DescribeFilletDefinition(doc, ext, feature, out->mutable_fillet());
-		if (ATL::CComQIPtr<IChamferFeatureData2> data(d); data)
+		if (const ATL::CComQIPtr<IChamferFeatureData2> data(d); data)
 			return ReadChamfer(doc, ids, data, out->mutable_chamfer());
-		if (ATL::CComQIPtr<IShellFeatureData> data(d); data)
+		if (const ATL::CComQIPtr<IShellFeatureData> data(d); data)
 			return ReadShell(doc, ids, data, out->mutable_shell());
-		if (ATL::CComQIPtr<IDraftFeatureData2> data(d); data)
+		if (const ATL::CComQIPtr<IDraftFeatureData2> data(d); data)
 			return ReadDraft(doc, ids, data, out->mutable_draft());
-		if (ATL::CComQIPtr<IRibFeatureData2> data(d); data)
+		if (const ATL::CComQIPtr<IRibFeatureData2> data(d); data)
 		{
 			ReadRib(feature, data, out->mutable_rib());
 			return grpc::Status::OK;
 		}
-		if (ATL::CComQIPtr<IMirrorPatternFeatureData> data(d); data)
+		if (const ATL::CComQIPtr<IMirrorPatternFeatureData> data(d); data)
 			return ReadMirror(doc, ids, data, out->mutable_mirror());
-		if (ATL::CComQIPtr<IMirrorSolidFeatureData> data(d); data)
+		if (const ATL::CComQIPtr<IMirrorSolidFeatureData> data(d); data)
 			return ReadMirrorSolid(doc, ids, data, out->mutable_mirror());
 		if (ATL::CComQIPtr<ILinearPatternFeatureData>(d) || ATL::CComQIPtr<ICircularPatternFeatureData>(d))
 			return DescribePatternDefinition(doc, ext, feature, out->mutable_pattern());
-		if (ATL::CComQIPtr<IHelixFeatureData> data(d); data)
+		if (const ATL::CComQIPtr<IHelixFeatureData> data(d); data)
 		{
 			ReadHelix(data, out->mutable_helix());
 			return grpc::Status::OK;
@@ -367,7 +370,7 @@ grpc::Status SolidWorksService::InspectFeature(grpc::ServerContext* context,
 	// Read-only, but accessing a definition's selections rolls the model back
 	// for a moment: no other RPC in between.
 	return m_executor.Execute(context, "InspectFeature", ExecutionPolicy::Cancellable,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;

@@ -41,7 +41,7 @@ namespace
 			ATL::CComPtr<IDispatch> specific;
 			if (FAILED(annotation->GetSpecificAnnotation(&specific)) || !specific)
 				continue;
-			ATL::CComQIPtr<IDisplayDimension> display(specific.p);
+			const ATL::CComQIPtr<IDisplayDimension> display(specific.p);
 			ATL::CComPtr<IDimension> dim;
 			if (!display || FAILED(display->GetDimension2(0, &dim)) || !dim)
 				continue;
@@ -66,10 +66,11 @@ namespace
 	// shortened name fits several.
 	grpc::Status FindNamedDimension(IModelDoc2* doc, long docType, const std::string& name, NamedDimension& out)
 	{
-		std::vector<NamedDimension> exact, partial;
+		std::vector<NamedDimension> exact;
+		std::vector<NamedDimension> partial;
 		if (docType == swDocDRAWING)
 		{
-			if (ATL::CComQIPtr<IDrawingDoc> drawing(doc); drawing)
+			if (const ATL::CComQIPtr<IDrawingDoc> drawing(doc); drawing)
 				for (const auto& sheet : DrawingSheets(drawing))
 				{
 					std::vector<ATL::CComPtr<IView>> views = sheet.views;
@@ -83,7 +84,7 @@ namespace
 		{
 			ATL::CComPtr<IDispatch> param;
 			if (SUCCEEDED(doc->Parameter(FromUtf8(name), &param)) && param)
-				if (ATL::CComQIPtr<IDimension> dim(param.p); dim)
+				if (const ATL::CComQIPtr<IDimension> dim(param.p); dim)
 				{
 					out.dim = dim;
 					out.fullName = DimensionFullName(dim);
@@ -105,7 +106,8 @@ namespace
 					if (!out.display && SUCCEEDED(doc->get_Extension(&ext)) && ext)
 					{
 						bool truncated = false;
-						std::vector<NamedDimension> shownExact, shownPartial;
+						std::vector<NamedDimension> shownExact;
+						std::vector<NamedDimension> shownPartial;
 						MatchDimensions(AllAnnotations(doc, ext, truncated), out.fullName, std::string(), shownExact,
 							shownPartial);
 						if (!shownExact.empty())
@@ -219,7 +221,7 @@ grpc::Status SolidWorksService::SetDimensionTolerance(grpc::ServerContext* conte
 	if (request->name().empty())
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "give the dimension's full name, e.g. RD1@Drawing View1");
 	if (ToleranceHasValues(type) &&
-		!(std::isfinite(request->upper()) && std::isfinite(request->lower()) && request->upper() >= request->lower()))
+		(!std::isfinite(request->upper()) || !std::isfinite(request->lower()) || request->upper() < request->lower()))
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "the upper deviation must be at least the lower one");
 	if (ToleranceHasFits(type) && request->hole_fit().empty() && request->shaft_fit().empty())
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "a fit tolerance needs a hole and/or shaft fit class");
@@ -230,7 +232,7 @@ grpc::Status SolidWorksService::SetDimensionTolerance(grpc::ServerContext* conte
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "tolerance_precision must be -3, -2 or 0..8");
 
 	return m_executor.Execute(context, "SetDimensionTolerance", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		HRESULT hr = swApp->get_IActiveDoc2(&doc);
 		if (FAILED(hr))
@@ -287,14 +289,16 @@ grpc::Status SolidWorksService::SetDimensionTolerance(grpc::ServerContext* conte
 
 		if (precision)
 		{
-			long oldValue = swDoNotChangePrecisionSetting, oldTolerance = swDoNotChangePrecisionSetting;
+			long oldValue = swDoNotChangePrecisionSetting;
+			long oldTolerance = swDoNotChangePrecisionSetting;
 			found.display->GetPrimaryPrecision2(&oldValue);
 			found.display->GetPrimaryTolPrecision2(&oldTolerance);
 			const long value = request->has_value_precision() ? request->value_precision() : swDoNotChangePrecisionSetting;
 			const long tol = request->has_tolerance_precision() ? request->tolerance_precision() : swDoNotChangePrecisionSetting;
 			long result = 0;
 			hr = found.display->SetPrecision3(value, swDoNotChangePrecisionSetting, tol, swDoNotChangePrecisionSetting, &result);
-			long nowValue = -1, nowTolerance = -1;
+			long nowValue = -1;
+			long nowTolerance = -1;
 			found.display->GetPrimaryPrecision2(&nowValue);
 			found.display->GetPrimaryTolPrecision2(&nowTolerance);
 			const bool valueOk = value < 0 || nowValue == value;
@@ -315,7 +319,8 @@ grpc::Status SolidWorksService::SetDimensionTolerance(grpc::ServerContext* conte
 		if (docType == swDocPART && found.display)
 		{
 			ATL::CComPtr<IAnnotation> annotation;
-			VARIANT_BOOL dimXpert = VARIANT_FALSE, rebuilt = VARIANT_FALSE;
+			VARIANT_BOOL dimXpert = VARIANT_FALSE;
+			VARIANT_BOOL rebuilt = VARIANT_FALSE;
 			if (SUCCEEDED(found.display->IGetAnnotation(&annotation)) && annotation &&
 				SUCCEEDED(annotation->IsDimXpert(&dimXpert)) && dimXpert)
 				doc->EditRebuild3(&rebuilt);
@@ -340,7 +345,8 @@ grpc::Status SolidWorksService::SetDimensionTolerance(grpc::ServerContext* conte
 		response->set_view_name(found.viewName);
 		for (const auto& view : found.otherViews)
 			response->add_other_views(view);
-		long nowValue = -1, nowTolerance = -1;
+		long nowValue = -1;
+		long nowTolerance = -1;
 		if (found.display)
 		{
 			found.display->GetPrimaryPrecision2(&nowValue);

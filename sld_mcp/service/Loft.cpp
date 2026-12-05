@@ -21,10 +21,10 @@ namespace
 	// guide the loft (a sketch, 3D sketch or other curve).
 	grpc::Status FindGuide(IModelDoc2* doc, const std::string& name, ATL::CComPtr<IFeature>& guide)
 	{
-		ATL::CComQIPtr<IPartDoc> part(doc);
+		const ATL::CComQIPtr<IPartDoc> part(doc);
 		if (!part)
 			return grpc::Status(grpc::StatusCode::INTERNAL, "active part has no IPartDoc interface");
-		HRESULT hr = part->IFeatureByName(FromUtf8(name), &guide);
+		const HRESULT hr = part->IFeatureByName(FromUtf8(name), &guide);
 		if (FAILED(hr))
 			return ComError("IPartDoc::IFeatureByName", hr);
 		if (!guide)
@@ -47,16 +47,19 @@ namespace
 		int count = 0;
 		for (const auto& disp : comvariant::ToDispatches(points))
 		{
-			ATL::CComQIPtr<ISketchPoint> point(disp.p);
-			double s[3], m[3];
+			const ATL::CComQIPtr<ISketchPoint> point(disp.p);
+			double s[3];
+			double m[3];
 			if (!point || FAILED(point->get_X(&s[0])) || FAILED(point->get_Y(&s[1])) || FAILED(point->get_Z(&s[2])) ||
 				!space.ToModel(s, m))
 				return false;
 			sum += Eigen::Vector3d(m[0], m[1], m[2]);
 			++count;
 		}
-		const double origin[3] = {0, 0, 0}, z[3] = {0, 0, 1};
-		double modelOrigin[3], modelZ[3];
+		const double origin[3] = {0, 0, 0};
+		const double z[3] = {0, 0, 1};
+		double modelOrigin[3];
+		double modelZ[3];
 		if (count == 0 || !space.ToModel(origin, modelOrigin) || !space.ToModel(z, modelZ))
 			return false;
 		center = sum / count;
@@ -73,7 +76,11 @@ namespace
 	// geometry can't be read.
 	bool NormalAlongLoft(SketchSpace& space, IFeature* end, IFeature* from, IFeature* to)
 	{
-		Eigen::Vector3d endCenter, endNormal, fromCenter, toCenter, unused;
+		Eigen::Vector3d endCenter;
+		Eigen::Vector3d endNormal;
+		Eigen::Vector3d fromCenter;
+		Eigen::Vector3d toCenter;
+		Eigen::Vector3d unused;
 		if (!ProfileFrame(space, end, endCenter, endNormal) || !ProfileFrame(space, from, fromCenter, unused) ||
 			!ProfileFrame(space, to, toCenter, unused))
 			return true;
@@ -91,7 +98,7 @@ namespace
 		HRESULT hr = loft->GetDefinition(&definition);
 		if (FAILED(hr))
 			return ComError("IFeature::GetDefinition", hr);
-		ATL::CComQIPtr<ILoftFeatureData> data(definition);
+		const ATL::CComQIPtr<ILoftFeatureData> data(definition);
 		if (!data)
 			return grpc::Status(grpc::StatusCode::INTERNAL, "the cut-loft has no ILoftFeatureData");
 		VARIANT_BOOL access = VARIANT_FALSE;
@@ -116,7 +123,7 @@ namespace
 	grpc::Status SelectWithMark(IFeature* feature, long mark, const std::string& name)
 	{
 		VARIANT_BOOL selected = VARIANT_FALSE;
-		HRESULT hr = feature->Select2(VARIANT_TRUE, mark, &selected);
+		const HRESULT hr = feature->Select2(VARIANT_TRUE, mark, &selected);
 		if (FAILED(hr))
 			return ComError("IFeature::Select2", hr);
 		if (!selected)
@@ -148,7 +155,7 @@ grpc::Status SolidWorksService::LoftSketch(grpc::ServerContext* context,
 			"a closed loft has no start or end to set the tangency of");
 
 	return m_executor.Execute(context, "LoftSketch", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -156,7 +163,7 @@ grpc::Status SolidWorksService::LoftSketch(grpc::ServerContext* context,
 		// Resolve everything first; each feature may be used once.
 		std::vector<ATL::CComPtr<IFeature>> features;
 		std::vector<std::string> names;
-		auto addUnique = [&](ATL::CComPtr<IFeature> feature) -> grpc::Status {
+		auto addUnique = [&](const ATL::CComPtr<IFeature>& feature) -> grpc::Status {
 			const std::string name = FeatureName(feature);
 			for (auto& seen : features)
 				if (seen.IsEqualObject(feature))
@@ -169,7 +176,7 @@ grpc::Status SolidWorksService::LoftSketch(grpc::ServerContext* context,
 		for (const std::string& name : request->profiles())
 		{
 			ATL::CComPtr<IFeature> sketch;
-			if (grpc::Status status = FindSketchByName(doc, name, sketch); !status.ok())
+			if (const grpc::Status status = FindSketchByName(doc, name, sketch); !status.ok())
 				return grpc::Status(status.error_code(), "profile: " + status.error_message());
 			if (grpc::Status status = addUnique(sketch); !status.ok())
 				return status;
@@ -189,7 +196,8 @@ grpc::Status SolidWorksService::LoftSketch(grpc::ServerContext* context,
 		}
 
 		// Normal tangency runs the way the loft goes at each end.
-		bool startAlong = true, endAlong = true;
+		bool startAlong = true;
+		bool endAlong = true;
 		if (request->start_normal() || request->end_normal())
 		{
 			SketchSpace space;
@@ -222,8 +230,8 @@ grpc::Status SolidWorksService::LoftSketch(grpc::ServerContext* context,
 			}
 		}
 
-		const short startMatching = static_cast<short>(request->start_normal() ? swTangencyNormalToProfile : swTangencyNone);
-		const short endMatching = static_cast<short>(request->end_normal() ? swTangencyNormalToProfile : swTangencyNone);
+		const auto startMatching = static_cast<short>(request->start_normal() ? swTangencyNormalToProfile : swTangencyNone);
+		const auto endMatching = static_cast<short>(request->end_normal() ? swTangencyNormalToProfile : swTangencyNone);
 		ATL::CComPtr<IFeature> loft;
 		if (cut)
 			hr = featureManager->InsertCutBlend(

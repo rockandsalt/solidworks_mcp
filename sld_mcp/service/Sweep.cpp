@@ -18,10 +18,10 @@ namespace
 	// swept along (a sketch, 3D sketch, helix or other curve).
 	grpc::Status FindPath(IModelDoc2* doc, const std::string& name, ATL::CComPtr<IFeature>& path)
 	{
-		ATL::CComQIPtr<IPartDoc> part(doc);
+		const ATL::CComQIPtr<IPartDoc> part(doc);
 		if (!part)
 			return grpc::Status(grpc::StatusCode::INTERNAL, "active part has no IPartDoc interface");
-		HRESULT hr = part->IFeatureByName(FromUtf8(name), &path);
+		const HRESULT hr = part->IFeatureByName(FromUtf8(name), &path);
 		if (FAILED(hr))
 			return ComError("IPartDoc::IFeatureByName", hr);
 		if (!path)
@@ -46,7 +46,7 @@ namespace
 	grpc::Status SweepDataOf(IFeature* feature, ATL::CComQIPtr<ISweepFeatureData>& data)
 	{
 		ATL::CComPtr<IDispatch> definition;
-		HRESULT hr = feature->GetDefinition(&definition);
+		const HRESULT hr = feature->GetDefinition(&definition);
 		if (FAILED(hr))
 			return ComError("IFeature::GetDefinition", hr);
 		data = definition.p;
@@ -66,7 +66,8 @@ namespace
 		s.circular = flag != VARIANT_FALSE;
 		if (s.circular)
 			data->get_CircularProfileDiameter(&s.diameter);
-		ATL::CComPtr<IDispatch> profile, path;
+		ATL::CComPtr<IDispatch> profile;
+		ATL::CComPtr<IDispatch> path;
 		if (!s.circular && SUCCEEDED(data->get_Profile(&profile)))
 			s.profile = ATL::CComQIPtr<IFeature>(profile);
 		if (SUCCEEDED(data->get_Path(&path)))
@@ -83,7 +84,7 @@ namespace
 		if (grpc::Status status = SweepDataOf(feature, data); !status.ok())
 			return status;
 		VARIANT_BOOL access = VARIANT_FALSE;
-		HRESULT hr = data->AccessSelections(doc, nullptr, &access);
+		const HRESULT hr = data->AccessSelections(doc, nullptr, &access);
 		if (FAILED(hr))
 			return ComError("ISweepFeatureData::AccessSelections", hr);
 		s = ReadSweep(feature, data);
@@ -207,7 +208,7 @@ grpc::Status SolidWorksService::SweepSketch(grpc::ServerContext* context,
 	const bool circular = diameter != 0.0;
 	if (request->path().empty())
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "give the path to sweep along");
-	if (circular && !(std::isfinite(diameter) && diameter > 0.0))
+	if (circular && (!std::isfinite(diameter) || diameter <= 0.0))
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "circle_diameter must be positive");
 	if (circular && !request->sketch_name().empty())
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
@@ -218,7 +219,7 @@ grpc::Status SolidWorksService::SweepSketch(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "a circular profile can't be twisted");
 
 	return m_executor.Execute(context, "SweepSketch", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -236,7 +237,7 @@ grpc::Status SolidWorksService::SweepSketch(grpc::ServerContext* context,
 		{
 			if (request->sketch_name().empty())
 			{
-				if (grpc::Status status = FindLatestUnusedSketch(doc, sketch, path); !status.ok())
+				if (const grpc::Status status = FindLatestUnusedSketch(doc, sketch, path); !status.ok())
 					return grpc::Status(status.error_code(), status.error_message() +
 						" (other than the path " + pathName + "), or give circle_diameter");
 			}
@@ -367,7 +368,7 @@ grpc::Status SolidWorksService::EditSweep(grpc::ServerContext* context,
 {
 	// Validate before touching SolidWorks.
 	if (request->has_circle_diameter() &&
-		!(std::isfinite(request->circle_diameter()) && request->circle_diameter() > 0.0))
+		(!std::isfinite(request->circle_diameter()) || request->circle_diameter() <= 0.0))
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "circle_diameter must be positive");
 	if (request->has_circle_diameter() && !request->sketch_name().empty())
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
@@ -378,7 +379,7 @@ grpc::Status SolidWorksService::EditSweep(grpc::ServerContext* context,
 		request->has_circle_diameter() || request->has_twist_angle();
 
 	return m_executor.Execute(context, "EditSweep", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;

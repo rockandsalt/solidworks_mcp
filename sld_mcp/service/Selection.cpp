@@ -24,13 +24,13 @@ namespace
 		std::string what;
 		if (ref.target_case() == Ref::kModelPersistId)
 		{
-			if (grpc::Status status = ResolvePersistId(ext, ref.model_persist_id(), obj); !status.ok())
+			if (const grpc::Status status = ResolvePersistId(ext, ref.model_persist_id(), obj); !status.ok())
 				return grpc::Status(status.error_code(), label + ": " + status.error_message());
 		}
 		else if (ref.target_case() == Ref::kFeatureName)
 		{
 			ATL::CComPtr<IFeature> feature;
-			if (grpc::Status status = FeatureByName(doc, ref.feature_name(), feature); !status.ok())
+			if (const grpc::Status status = FeatureByName(doc, ref.feature_name(), feature); !status.ok())
 				return grpc::Status(status.error_code(), label + ": " + status.error_message());
 			obj = feature;
 		}
@@ -42,27 +42,27 @@ namespace
 		{
 			// Sketch entities, the origin, default planes: as references are.
 			Pick pick;
-			if (grpc::Status status = ResolvePick(doc, ext, ref, pick); !status.ok())
+			if (const grpc::Status status = ResolvePick(doc, ext, ref, pick); !status.ok())
 				return grpc::Status(status.error_code(), label + ": " + status.error_message());
 			ok = SelectPick(ext, data, pick, 0);
 			what = pick.what;
 		}
-		else if (ATL::CComQIPtr<IFeature> feature(obj.p); feature)
+		else if (const ATL::CComQIPtr<IFeature> feature(obj.p); feature)
 		{
 			ok = SUCCEEDED(feature->Select2(VARIANT_TRUE, 0, &selected)) && selected;
 			what = FeatureName(feature);
 		}
-		else if (ATL::CComQIPtr<IComponent2> component(obj.p); component)
+		else if (const ATL::CComQIPtr<IComponent2> component(obj.p); component)
 		{
 			ok = SUCCEEDED(component->Select4(VARIANT_TRUE, data, VARIANT_FALSE, &selected)) && selected;
 			what = ComponentName(component);
 		}
-		else if (ATL::CComQIPtr<IBody2> body(obj.p); body)
+		else if (const ATL::CComQIPtr<IBody2> body(obj.p); body)
 		{
 			ok = SUCCEEDED(body->Select2(VARIANT_TRUE, data, &selected)) && selected;
 			what = "body";
 		}
-		else if (ATL::CComQIPtr<IEntity> entity(obj.p); entity)
+		else if (const ATL::CComQIPtr<IEntity> entity(obj.p); entity)
 		{
 			ok = SUCCEEDED(entity->Select4(VARIANT_TRUE, data, &selected)) && selected;
 			what = "entity";
@@ -79,9 +79,9 @@ namespace
 	ATL::CComPtr<ISketch> SketchOfItem(IDispatch* obj)
 	{
 		ATL::CComPtr<ISketch> sketch;
-		if (ATL::CComQIPtr<ISketchSegment> segment(obj); segment)
+		if (const ATL::CComQIPtr<ISketchSegment> segment(obj); segment)
 			segment->GetSketch(&sketch);
-		else if (ATL::CComQIPtr<ISketchPoint> point(obj); point)
+		else if (const ATL::CComQIPtr<ISketchPoint> point(obj); point)
 			point->GetSketch(&sketch);
 		return sketch;
 	}
@@ -90,7 +90,8 @@ namespace
 	// in `item`; null if SolidWorks gives no object.
 	ATL::CComPtr<IDispatch> SelectedObject(ISelectionMgr* selections, long index, sld_mcp::v1::SelectedItem* item)
 	{
-		long type = 0, mark = 0;
+		long type = 0;
+		long mark = 0;
 		selections->GetSelectedObjectType3(index, -1, &type);
 		selections->GetSelectedObjectMark(index, &mark);
 		item->set_select_type(static_cast<int32_t>(type));
@@ -125,22 +126,22 @@ namespace
 		{
 			ATL::CComPtr<IDispatch> disp;
 			if (SUCCEEDED(selections->GetSelectedObjectsComponent4(index, -1, &disp)) && disp)
-				if (ATL::CComQIPtr<IComponent2> component(disp.p); component)
+				if (const ATL::CComQIPtr<IComponent2> component(disp.p); component)
 					componentPid = components->Add(component);
 		}
 
 		bool picked = true;  // a place on the model, so the pick point means something
-		if (ATL::CComQIPtr<IFace2> face(obj.p); face)
+		if (const ATL::CComQIPtr<IFace2> face(obj.p); face)
 		{
 			InspectFace(face, ids, item->mutable_face());
 			item->mutable_face()->set_component_persist_id(componentPid);
 		}
-		else if (ATL::CComQIPtr<IEdge> edge(obj.p); edge)
+		else if (const ATL::CComQIPtr<IEdge> edge(obj.p); edge)
 		{
 			InspectEdge(edge, ids, item->mutable_edge());
 			item->mutable_edge()->set_component_persist_id(componentPid);
 		}
-		else if (ATL::CComQIPtr<IVertex> vertex(obj.p); vertex)
+		else if (const ATL::CComQIPtr<IVertex> vertex(obj.p); vertex)
 		{
 			sld_mcp::v1::VertexInfo* info = item->mutable_vertex();
 			info->set_persist_id(ids.Get(vertex));
@@ -150,10 +151,10 @@ namespace
 				if (const std::vector<double> p = comvariant::ToDoubles(at); p.size() >= 3)
 					SetVec3(info->mutable_position(), p.data());
 		}
-		else if (ATL::CComPtr<ISketch> sketch = SketchOfItem(obj); sketch)
+		else if (const ATL::CComPtr<ISketch> sketch = SketchOfItem(obj); sketch)
 		{
 			// A sketch is its feature (QueryInterface).
-			ATL::CComQIPtr<IFeature> sketchFeature(sketch.p);
+			const ATL::CComQIPtr<IFeature> sketchFeature(sketch.p);
 			DescribeSketchItem(obj, ids.Get(sketchFeature), item->mutable_sketch_item());
 			if (sketchFeature)
 				item->set_sketch_name(FeatureName(sketchFeature));
@@ -161,19 +162,19 @@ namespace
 			if (SUCCEEDED(sketch->Is3D(&is3d)))
 				item->set_sketch_3d(is3d != VARIANT_FALSE);
 		}
-		else if (ATL::CComQIPtr<IComponent2> component(obj.p); component)
+		else if (const ATL::CComQIPtr<IComponent2> component(obj.p); component)
 		{
 			item->set_component_persist_id(componentPid.empty() ? ids.Get(component) : componentPid);
 			picked = false;
 		}
-		else if (ATL::CComQIPtr<IFeature> feature(obj.p); feature)
+		else if (const ATL::CComQIPtr<IFeature> feature(obj.p); feature)
 		{
 			// Reference features of a component would need its own extension.
 			DescribeFeature(feature, FeatureTypeName(feature), ids, componentPid,
 				componentPid.empty() ? ext : nullptr, item->mutable_feature());
 			picked = false;
 		}
-		else if (ATL::CComQIPtr<IBody2> body(obj.p); body)
+		else if (const ATL::CComQIPtr<IBody2> body(obj.p); body)
 		{
 			InspectBody(body, ids, item->mutable_body());
 			item->mutable_body()->set_component_persist_id(componentPid);
@@ -221,12 +222,12 @@ namespace
 	// all have GetAnnotation, on no shared interface); null for anything else.
 	ATL::CComPtr<IAnnotation> AnnotationOfSelected(IDispatch* obj)
 	{
-		if (ATL::CComQIPtr<IAnnotation> annotation(obj); annotation)
+		if (const ATL::CComQIPtr<IAnnotation> annotation(obj); annotation)
 			return ATL::CComPtr<IAnnotation>(annotation);
 		ATL::CComVariant result;
 		if (!InvokeByName(obj, L"GetAnnotation", result) || result.vt != VT_DISPATCH || !result.pdispVal)
 			return {};
-		ATL::CComQIPtr<IAnnotation> annotation(result.pdispVal);
+		const ATL::CComQIPtr<IAnnotation> annotation(result.pdispVal);
 		return ATL::CComPtr<IAnnotation>(annotation);
 	}
 
@@ -236,7 +237,7 @@ namespace
 		ATL::CComPtr<IDispatch> owner;
 		if (FAILED(annotation->get_Owner(&owner)) || !owner)
 			return {};
-		ATL::CComQIPtr<IView> view(owner.p);
+		const ATL::CComQIPtr<IView> view(owner.p);
 		return ATL::CComPtr<IView>(view);
 	}
 
@@ -276,7 +277,7 @@ namespace
 		const ATL::CComPtr<IDispatch> obj = SelectedObject(selections, index, item);
 		if (!obj)
 			return;
-		if (ATL::CComQIPtr<IView> view(obj.p); view)
+		if (const ATL::CComQIPtr<IView> view(obj.p); view)
 		{
 			item->set_drawing_view(ViewName(view));
 			return;
@@ -340,7 +341,7 @@ namespace
 			const std::string label = "entity " + std::to_string(i + 1);
 			ATL::CComPtr<IView> view;
 			std::string sheetName;
-			if (grpc::Status status = FindDrawingView(sheets, refs[i].view_name(), view, sheetName); !status.ok())
+			if (const grpc::Status status = FindDrawingView(sheets, refs[i].view_name(), view, sheetName); !status.ok())
 				return grpc::Status(status.error_code(), label + ": " + status.error_message());
 			if (sheet.empty())
 			{

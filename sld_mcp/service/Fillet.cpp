@@ -35,7 +35,7 @@ namespace
 		ATL::CComPtr<IModelDocExtension> ext;
 		if (grpc::Status status = GetExtension(doc, ext); !status.ok())
 			return status;
-		HRESULT hr = doc->get_FeatureManager(&featureManager);
+		const HRESULT hr = doc->get_FeatureManager(&featureManager);
 		if (FAILED(hr))
 			return ComError("IModelDoc2::FeatureManager", hr);
 		if (!featureManager)
@@ -81,7 +81,7 @@ namespace
 		long otherItems = 0;  // loops, features
 
 		// Edges, then faces.
-		std::vector<std::string> Items() const
+		[[nodiscard]] std::vector<std::string> Items() const
 		{
 			std::vector<std::string> all = edges;
 			all.insert(all.end(), faces.begin(), faces.end());
@@ -92,7 +92,7 @@ namespace
 	grpc::Status FilletDataOf(IFeature* feature, ATL::CComQIPtr<ISimpleFilletFeatureData2>& data)
 	{
 		ATL::CComPtr<IDispatch> definition;
-		HRESULT hr = feature->GetDefinition(&definition);
+		const HRESULT hr = feature->GetDefinition(&definition);
 		if (FAILED(hr))
 			return ComError("IFeature::GetDefinition", hr);
 		data = definition.p;
@@ -107,7 +107,7 @@ namespace
 	{
 		std::vector<std::string> out;
 		for (const auto& obj : comvariant::ToDispatches(list))
-			if (std::string id = ids.Get(obj); !id.empty())
+			if (const std::string id = ids.Get(obj); !id.empty())
 				out.push_back(id);
 		return out;
 	}
@@ -126,12 +126,14 @@ namespace
 		data->get_PropagateToTangentFaces(&flag);
 		s.propagate = flag != VARIANT_FALSE;
 		PersistIds ids(ext);
-		ATL::CComVariant edges, faces;
+		ATL::CComVariant edges;
+		ATL::CComVariant faces;
 		if (SUCCEEDED(data->get_Edges(&edges)))
 			s.edges = PersistIdsOf(ids, edges);
 		if (SUCCEEDED(data->GetFaces(swSimpleFilletSingleRadius, &faces)))
 			s.faces = PersistIdsOf(ids, faces);
-		long loops = 0, features = 0;
+		long loops = 0;
+		long features = 0;
 		data->GetLoopCount(&loops);
 		data->GetFeatureCount(&features);
 		s.otherItems = loops + features;
@@ -145,7 +147,7 @@ namespace
 		if (grpc::Status status = FilletDataOf(feature, data); !status.ok())
 			return status;
 		VARIANT_BOOL access = VARIANT_FALSE;
-		HRESULT hr = data->AccessSelections(doc, nullptr, &access);
+		const HRESULT hr = data->AccessSelections(doc, nullptr, &access);
 		if (FAILED(hr))
 			return ComError("ISimpleFilletFeatureData2::AccessSelections", hr);
 		s = ReadFillet(ext, data);
@@ -211,7 +213,8 @@ namespace
 		if (items != current.Items())
 		{
 			std::vector<ATL::CComPtr<IDispatch>> held;
-			std::vector<IDispatch*> edges, faces;
+			std::vector<IDispatch*> edges;
+			std::vector<IDispatch*> faces;
 			for (const auto& id : items)
 			{
 				const auto label = labels.find(id);
@@ -262,11 +265,11 @@ grpc::Status SolidWorksService::FilletEdges(grpc::ServerContext* context,
 	sld_mcp::v1::EdgeFeatureResponse* response)
 {
 	const double radius = request->radius();
-	if (!(std::isfinite(radius) && radius > 0.0))
+	if (!std::isfinite(radius) || radius <= 0.0)
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "radius must be positive");
 
 	return m_executor.Execute(context, "FilletEdges", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		ATL::CComPtr<IFeatureManager> featureManager;
 		if (grpc::Status status = SelectEdges(swApp, request->edges(), kEdgeMark, doc, featureManager);
@@ -277,9 +280,9 @@ grpc::Status SolidWorksService::FilletEdges(grpc::ServerContext* context,
 		// features, attach edges, plus tangent propagation if asked.
 		const long options = swFeatureFilletUniformRadius | swFeatureFilletAttachEdges |
 			swFeatureFilletKeepFeatures | (request->tangent_propagation() ? swFeatureFilletPropagate : 0);
-		ATL::CComVariant none;
+		const ATL::CComVariant none;
 		ATL::CComPtr<IDispatch> filletObj;
-		HRESULT hr = featureManager->FeatureFillet3(
+		const HRESULT hr = featureManager->FeatureFillet3(
 			options,
 			radius,                        // R1
 			0.0,                           // R2 (asymmetric fillets)
@@ -298,7 +301,7 @@ grpc::Status SolidWorksService::FilletEdges(grpc::ServerContext* context,
 		doc->ClearSelection2(VARIANT_TRUE);
 		if (FAILED(hr))
 			return ComError("IFeatureManager::FeatureFillet3", hr);
-		ATL::CComQIPtr<IFeature> fillet(filletObj);
+		const ATL::CComQIPtr<IFeature> fillet(filletObj);
 		if (grpc::Status status = CheckMadeFaces(doc, fillet,
 				"SolidWorks couldn't fillet those edges -- the radius is probably too big for them (it must "
 				"fit within the faces on both sides of each edge, and next to other fillets); try a smaller one");
@@ -317,17 +320,17 @@ grpc::Status SolidWorksService::ChamferEdges(grpc::ServerContext* context,
 	const double distance = request->distance();
 	const double angle = request->angle();
 	const double otherDistance = request->other_distance();
-	if (!(std::isfinite(distance) && distance > 0.0))
+	if (!std::isfinite(distance) || distance <= 0.0)
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "distance must be positive");
-	if (!(std::isfinite(angle) && angle >= 0.0 && angle < M_PI_2))
+	if (!std::isfinite(angle) || angle < 0.0 || angle >= M_PI_2)
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "angle must be more than 0 and less than 90 degrees");
-	if (!(std::isfinite(otherDistance) && otherDistance >= 0.0))
+	if (!std::isfinite(otherDistance) || otherDistance < 0.0)
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "other distance must be positive");
 	if (angle > 0.0 && otherDistance > 0.0)
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "give an angle or a second distance, not both");
 
 	return m_executor.Execute(context, "ChamferEdges", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		ATL::CComPtr<IFeatureManager> featureManager;
 		if (grpc::Status status = SelectEdges(swApp, request->edges(), kEdgeMark, doc, featureManager);
@@ -345,7 +348,7 @@ grpc::Status SolidWorksService::ChamferEdges(grpc::ServerContext* context,
 		const long options = (request->flip() && !equal && !twoDistances ? swFeatureChamferFlipDirection : 0) |
 			(request->tangent_propagation() ? swFeatureChamferTangentPropagation : 0);
 		ATL::CComPtr<IFeature> chamfer;
-		HRESULT hr = featureManager->InsertFeatureChamfer(
+		const HRESULT hr = featureManager->InsertFeatureChamfer(
 			options,
 			type,                        // ChamferType
 			swap ? otherDistance : distance, // Width
@@ -374,7 +377,7 @@ grpc::Status SolidWorksService::EditFillet(grpc::ServerContext* context,
 	sld_mcp::v1::EditFilletResponse* response)
 {
 	// Validate before touching SolidWorks.
-	if (request->has_radius() && !(std::isfinite(request->radius()) && request->radius() > 0.0))
+	if (request->has_radius() && (!std::isfinite(request->radius()) || request->radius() <= 0.0))
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "radius must be positive");
 	if (request->edges_size() > 0 && request->add_edges_size() > 0)
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
@@ -386,7 +389,7 @@ grpc::Status SolidWorksService::EditFillet(grpc::ServerContext* context,
 	const bool anyChange = newItems || request->has_radius() || request->has_tangent_propagation();
 
 	return m_executor.Execute(context, "EditFillet", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;

@@ -17,7 +17,7 @@ namespace
 
 	grpc::Status GetEquationMgr(IModelDoc2* doc, ATL::CComPtr<IEquationMgr>& equations)
 	{
-		HRESULT hr = doc->GetEquationMgr(&equations);
+		const HRESULT hr = doc->GetEquationMgr(&equations);
 		if (FAILED(hr) || !equations)
 			return ComError("IModelDoc2::GetEquationMgr", hr);
 		return grpc::Status::OK;
@@ -95,7 +95,7 @@ namespace
 			ATL::CComPtr<IDispatch> param;
 			if (FAILED(doc->Parameter(FromUtf8(info->name()), &param)) || !param)
 				continue;
-			if (ATL::CComQIPtr<IDimension> dim(param.p); dim)
+			if (const ATL::CComQIPtr<IDimension> dim(param.p); dim)
 			{
 				long type = swDimensionParamTypeUnknown;
 				dim->GetType(&type);
@@ -115,7 +115,7 @@ namespace
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 					"the document has no equation for \"" + name + "\" to delete");
 			long left = 0;
-			HRESULT hr = equations->Delete(index, &left);
+			const HRESULT hr = equations->Delete(index, &left);
 			if (FAILED(hr))
 				return ComError("IEquationMgr::Delete", hr);
 			if (left < 0)
@@ -132,7 +132,7 @@ namespace
 			long status = 0;
 			if (index >= 0)
 			{
-				HRESULT hr = equations->put_Equation(index, FromUtf8(equation));
+				const HRESULT hr = equations->put_Equation(index, FromUtf8(equation));
 				if (FAILED(hr))
 					return ComError("IEquationMgr::Equation", hr);
 				// A refused change leaves the old text (seen 2026-11-02).
@@ -140,7 +140,7 @@ namespace
 			}
 			else
 			{
-				HRESULT hr = equations->Add2(-1, FromUtf8(equation), VARIANT_TRUE, &status);
+				const HRESULT hr = equations->Add2(-1, FromUtf8(equation), VARIANT_TRUE, &status);
 				if (FAILED(hr))
 					return ComError("IEquationMgr::Add2", hr);
 			}
@@ -163,12 +163,12 @@ namespace
 			return E_POINTER;
 		DISPID id = DISPID_UNKNOWN;
 		LPOLESTR names[] = { const_cast<LPOLESTR>(name) };
-		HRESULT hr = obj->GetIDsOfNames(IID_NULL, names, 1, LOCALE_USER_DEFAULT, &id);
+		const HRESULT hr = obj->GetIDsOfNames(IID_NULL, names, 1, LOCALE_USER_DEFAULT, &id);
 		if (FAILED(hr))
 			return hr;
 		std::reverse(args.begin(), args.end());  // IDispatch takes them last first
 		DISPID put = DISPID_PROPERTYPUT;
-		DISPPARAMS params = { args.empty() ? nullptr : &args[0], nullptr, static_cast<UINT>(args.size()), 0 };
+		DISPPARAMS params = { args.empty() ? nullptr : args.data(), nullptr, static_cast<UINT>(args.size()), 0 };
 		if (flags == DISPATCH_PROPERTYPUT)
 		{
 			params.rgdispidNamedArgs = &put;
@@ -222,7 +222,7 @@ namespace
 		OpenTable(const OpenTable&) = delete;
 		OpenTable& operator=(const OpenTable&) = delete;
 
-		IDispatch* Sheet() const { return m_sheet; }
+		[[nodiscard]] IDispatch* Sheet() const { return m_sheet; }
 
 		// Applies the table now; the sheet is gone afterwards.
 		void Close()
@@ -265,7 +265,7 @@ namespace
 	grpc::Status GetDesignTable(IModelDoc2* doc, ATL::CComPtr<IDesignTable>& table)
 	{
 		ATL::CComPtr<IDispatch> disp;
-		HRESULT hr = doc->GetDesignTable(&disp);
+		const HRESULT hr = doc->GetDesignTable(&disp);
 		if (FAILED(hr))
 			return ComError("IModelDoc2::GetDesignTable", hr);
 		table = ATL::CComQIPtr<IDesignTable>(disp.p);
@@ -438,7 +438,7 @@ grpc::Status SolidWorksService::DesignTable(grpc::ServerContext* context,
 	}
 
 	return m_executor.Execute(context, "DesignTable", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		long docType = swDocNONE;
 		if (grpc::Status status = GetActiveModel(swApp, doc, docType); !status.ok())
@@ -470,7 +470,7 @@ grpc::Status SolidWorksService::DesignTable(grpc::ServerContext* context,
 			}
 			else if (HasDesignTable(ext))
 			{
-				HRESULT hr = doc->DeleteDesignTable();
+				const HRESULT hr = doc->DeleteDesignTable();
 				if (FAILED(hr))
 					return ComError("IModelDoc2::DeleteDesignTable", hr);
 				if (HasDesignTable(ext))
@@ -492,7 +492,7 @@ grpc::Status SolidWorksService::DesignTable(grpc::ServerContext* context,
 			ATL::CComPtr<IDesignTable> table;
 			if (grpc::Status status = GetDesignTable(doc, table); !status.ok())
 				return status;
-			OpenTable open(doc, table);
+			const OpenTable open(doc, table);
 			if (!open.Sheet())
 				return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
 					"SolidWorks didn't open the design table's worksheet (is Microsoft Excel installed?)");

@@ -155,13 +155,13 @@ namespace
 		{
 			if (grpc::Status status = ResolvePersistId(ctx.ext, ref.model_persist_id(), out.obj); !status.ok())
 				return status;
-			if (ATL::CComQIPtr<IEdge> edge(out.obj.p); edge)
+			if (const ATL::CComQIPtr<IEdge> edge(out.obj.p); edge)
 			{
 				ATL::CComVariant params;
 				std::vector<double> c;
 				if (SUCCEEDED(edge->GetCurveParams2(&params)) && (c = comvariant::ToDoubles(params)).size() >= 6)
 				{
-					ModelToSketch2D(ctx.space, &c[0], out.shape.a);
+					ModelToSketch2D(ctx.space, c.data(), out.shape.a);
 					ModelToSketch2D(ctx.space, &c[3], out.shape.b);
 				}
 				ATL::CComPtr<ICurve> curve;
@@ -181,7 +181,7 @@ namespace
 						{
 							out.isRound = true;
 							out.shape.kind = RefShape::Round;
-							ModelToSketch2D(ctx.space, &p[0], out.shape.a);
+							ModelToSketch2D(ctx.space, p.data(), out.shape.a);
 							out.shape.radius = p[6];
 						}
 					}
@@ -191,7 +191,7 @@ namespace
 						out.shape.a[i] = (out.shape.a[i] + out.shape.b[i]) / 2.0;
 				return grpc::Status::OK;
 			}
-			if (ATL::CComQIPtr<IFace2> face(out.obj.p); face)
+			if (const ATL::CComQIPtr<IFace2> face(out.obj.p); face)
 			{
 				ATL::CComVariant box;
 				std::vector<double> b;
@@ -202,7 +202,7 @@ namespace
 				}
 				return grpc::Status::OK;
 			}
-			if (ATL::CComQIPtr<IVertex> vertex(out.obj.p); vertex)
+			if (const ATL::CComQIPtr<IVertex> vertex(out.obj.p); vertex)
 			{
 				ATL::CComVariant point;
 				std::vector<double> p;
@@ -234,11 +234,11 @@ namespace
 			return SUCCEEDED(ext->SelectByID2(FromUtf8("Point1@" + originName), ATL::CComBSTR(L"EXTSKETCHPOINT"),
 				0.0, 0.0, 0.0, VARIANT_TRUE, 0, nullptr, swSelectOptionDefault, &selected)) && selected;
 		}
-		if (ATL::CComQIPtr<ISketchSegment> segment(ref.obj.p); segment)
+		if (const ATL::CComQIPtr<ISketchSegment> segment(ref.obj.p); segment)
 			return SUCCEEDED(segment->Select4(VARIANT_TRUE, nullptr, &selected)) && selected;
-		if (ATL::CComQIPtr<ISketchPoint> point(ref.obj.p); point)
+		if (const ATL::CComQIPtr<ISketchPoint> point(ref.obj.p); point)
 			return SUCCEEDED(point->Select4(VARIANT_TRUE, nullptr, &selected)) && selected;
-		if (ATL::CComQIPtr<IEntity> entity(ref.obj.p); entity)
+		if (const ATL::CComQIPtr<IEntity> entity(ref.obj.p); entity)
 			return SUCCEEDED(entity->Select4(VARIANT_TRUE, nullptr, &selected)) && selected;
 		return false;
 	}
@@ -256,7 +256,7 @@ namespace
 				if (ref.has_item())
 				{
 					ATL::CComPtr<IDispatch> obj;
-					if (grpc::Status status = ResolvePersistId(ext, ref.item().sketch_persist_id(), obj); !status.ok())
+					if (const grpc::Status status = ResolvePersistId(ext, ref.item().sketch_persist_id(), obj); !status.ok())
 						return grpc::Status(status.error_code(), "the referenced sketch " + status.error_message());
 					sketch = ATL::CComQIPtr<IFeature>(obj.p);
 					if (!sketch)
@@ -369,7 +369,8 @@ namespace
 	{
 		using K = sld_mcp::v1::DimensionKind;
 		// Bounding box of everything involved sets the scale of the offset.
-		double lo[2] = {HUGE_VAL, HUGE_VAL}, hi[2] = {-HUGE_VAL, -HUGE_VAL};
+		double lo[2] = {HUGE_VAL, HUGE_VAL};
+		double hi[2] = {-HUGE_VAL, -HUGE_VAL};
 		auto grow = [&](const double p[2], double r) {
 			for (int i = 0; i < 2; ++i)
 			{
@@ -410,14 +411,15 @@ namespace
 			const RefShape& l2 = refs[1].shape;
 			const double d1[2] = {l1.b[0] - l1.a[0], l1.b[1] - l1.a[1]};
 			const double d2[2] = {l2.b[0] - l2.a[0], l2.b[1] - l2.a[1]};
-			const double cross = d1[0] * d2[1] - d1[1] * d2[0];
-			const double len1 = std::hypot(d1[0], d1[1]), len2 = std::hypot(d2[0], d2[1]);
+			const double cross = (d1[0] * d2[1]) - (d1[1] * d2[0]);
+			const double len1 = std::hypot(d1[0], d1[1]);
+			const double len2 = std::hypot(d2[0], d2[1]);
 			if (len1 <= 0.0 || len2 <= 0.0 || std::abs(cross) < 1e-9 * len1 * len2)
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 					"the two lines are parallel -- there's no angle between them (use distance)");
 			// Where the (extended) lines meet.
-			const double t = ((l2.a[0] - l1.a[0]) * d2[1] - (l2.a[1] - l1.a[1]) * d2[0]) / cross;
-			const double x[2] = {l1.a[0] + t * d1[0], l1.a[1] + t * d1[1]};
+			const double t = (((l2.a[0] - l1.a[0]) * d2[1]) - ((l2.a[1] - l1.a[1]) * d2[0])) / cross;
+			const double x[2] = {l1.a[0] + (t * d1[0]), l1.a[1] + (t * d1[1])};
 			// Toward the far end of each line from there: the sector the lines are in.
 			auto away = [&](const RefShape& l, double u[2]) {
 				const double da = std::hypot(l.a[0] - x[0], l.a[1] - x[1]);
@@ -428,7 +430,8 @@ namespace
 				u[1] = (tip[1] - x[1]) / len;
 				return len;
 			};
-			double u1[2], u2[2];
+			double u1[2];
+			double u2[2];
 			const double reach = std::min(away(l1, u1), away(l2, u2));
 			double bis[2] = {u1[0] + u2[0], u1[1] + u2[1]};
 			double bl = std::hypot(bis[0], bis[1]);
@@ -439,15 +442,16 @@ namespace
 				bl = 1.0;
 			}
 			const double dist = std::max(0.5 * reach, offset);
-			out[0] = x[0] + bis[0] / bl * dist;
-			out[1] = x[1] + bis[1] / bl * dist;
+			out[0] = x[0] + (bis[0] / bl * dist);
+			out[1] = x[1] + (bis[1] / bl * dist);
 			return grpc::Status::OK;
 		}
 		case K::DIMENSION_KIND_LENGTH:
 		case K::DIMENSION_KIND_DISTANCE:
 		default:
 		{
-			double a[2], b[2];
+			double a[2];
+			double b[2];
 			if (kind == K::DIMENSION_KIND_LENGTH)
 			{
 				std::copy(refs[0].shape.a, refs[0].shape.a + 2, a);
@@ -470,8 +474,8 @@ namespace
 			{
 				// Beside the segment between them, not past either end, so
 				// SolidWorks makes an aligned dimension.
-				out[0] = mid[0] - d[1] / len * offset;
-				out[1] = mid[1] + d[0] / len * offset;
+				out[0] = mid[0] - (d[1] / len * offset);
+				out[1] = mid[1] + (d[0] / len * offset);
 			}
 			return grpc::Status::OK;
 		}
@@ -507,7 +511,8 @@ namespace
 	{
 		using K = sld_mcp::v1::RelationKind;
 		const int n = relation.refs_size();
-		int lo = 2, hi = 2;
+		int lo = 2;
+		int hi = 2;
 		switch (relation.kind())
 		{
 		case K::RELATION_KIND_HORIZONTAL:
@@ -540,7 +545,7 @@ namespace
 		}
 		if (n < lo || n > hi)
 		{
-			std::string want = lo == hi ? std::to_string(lo) : std::to_string(lo) + " to " + std::to_string(hi);
+			const std::string want = lo == hi ? std::to_string(lo) : std::to_string(lo) + " to " + std::to_string(hi);
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 				std::string("a ") + RelationKindName(relation.kind()) + " relation takes " + want + " entities");
 		}
@@ -639,11 +644,11 @@ grpc::Status SolidWorksService::AddSketchDimensions(grpc::ServerContext* context
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "too many dimensions in one call (max 200)");
 	auto where = [](int i) { return "dimension " + std::to_string(i + 1); };
 	for (int i = 0; i < count; ++i)
-		if (grpc::Status status = ValidateSketchDimension(request->dimensions(i)); !status.ok())
+		if (const grpc::Status status = ValidateSketchDimension(request->dimensions(i)); !status.ok())
 			return grpc::Status(status.error_code(), where(i) + ": " + status.error_message());
 
 	return m_executor.Execute(context, "AddSketchDimensions", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -686,7 +691,7 @@ grpc::Status SolidWorksService::AddSketchDimensions(grpc::ServerContext* context
 		space.Attach(sketch);
 		std::vector<ATL::CComPtr<IDisplayDimension>> created;
 		std::vector<double> originalValues;
-		const grpc::Status failure = [&]() -> grpc::Status {
+		grpc::Status failure = [&]() -> grpc::Status {
 			SketchItems items;
 			items.Load(sketch);
 			const RefContext ctx{ext, items, space, sketchPid, sketchName};
@@ -718,14 +723,14 @@ grpc::Status SolidWorksService::AddSketchDimensions(grpc::ServerContext* context
 						where(i) + ": a 3D sketch has no horizontal or vertical -- use length or distance"));
 				std::vector<ResolvedRef> refs(dimension.refs_size());
 				for (int r = 0; r < dimension.refs_size(); ++r)
-					if (grpc::Status status = ResolveRef(ctx, dimension.refs(r), refs[r]); !status.ok())
+					if (const grpc::Status status = ResolveRef(ctx, dimension.refs(r), refs[r]); !status.ok())
 						return rollback(grpc::Status(status.error_code(),
 							where(i) + ", reference " + std::to_string(r + 1) + ": " + status.error_message()));
-				if (grpc::Status status = CheckDimensionRefs(dimension.kind(), refs); !status.ok())
+				if (const grpc::Status status = CheckDimensionRefs(dimension.kind(), refs); !status.ok())
 					return rollback(grpc::Status(status.error_code(), where(i) + ": " + status.error_message()));
 
 				double text2d[2];
-				if (grpc::Status status = PlaceDimension(dimension.kind(), refs, text2d); !status.ok())
+				if (const grpc::Status status = PlaceDimension(dimension.kind(), refs, text2d); !status.ok())
 					return rollback(grpc::Status(status.error_code(), where(i) + ": " + status.error_message()));
 				const double textSketch[3] = {text2d[0], text2d[1], 0.0};
 				double text[3];
@@ -742,7 +747,7 @@ grpc::Status SolidWorksService::AddSketchDimensions(grpc::ServerContext* context
 				ATL::CComPtr<IDispatch> dimDisp;
 				const HRESULT hr = CreateDimension(doc, dimension.kind(), text, dimDisp);
 				doc->ClearSelection2(VARIANT_TRUE);
-				ATL::CComQIPtr<IDisplayDimension> display(dimDisp.p);
+				const ATL::CComQIPtr<IDisplayDimension> display(dimDisp.p);
 				if (FAILED(hr))
 					return rollback(ComError("IModelDoc2::Add*Dimension2", hr));
 				if (!display)
@@ -819,11 +824,11 @@ grpc::Status SolidWorksService::AddSketchRelations(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "too many relations in one call (max 200)");
 	auto where = [](int i) { return "relation " + std::to_string(i + 1); };
 	for (int i = 0; i < count; ++i)
-		if (grpc::Status status = ValidateSketchRelation(request->relations(i)); !status.ok())
+		if (const grpc::Status status = ValidateSketchRelation(request->relations(i)); !status.ok())
 			return grpc::Status(status.error_code(), where(i) + ": " + status.error_message());
 
 	return m_executor.Execute(context, "AddSketchRelations", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -859,7 +864,7 @@ grpc::Status SolidWorksService::AddSketchRelations(grpc::ServerContext* context,
 
 		space.Attach(sketch);
 		int added = 0;
-		const grpc::Status failure = [&]() -> grpc::Status {
+		grpc::Status failure = [&]() -> grpc::Status {
 			SketchItems items;
 			items.Load(sketch);
 			const RefContext ctx{ext, items, space, sketchPid, sketchName};
@@ -886,7 +891,7 @@ grpc::Status SolidWorksService::AddSketchRelations(grpc::ServerContext* context,
 				bool allPoints = true;
 				for (int r = 0; r < relation.refs_size(); ++r)
 				{
-					if (grpc::Status status = ResolveRef(ctx, relation.refs(r), refs[r]); !status.ok())
+					if (const grpc::Status status = ResolveRef(ctx, relation.refs(r), refs[r]); !status.ok())
 						return rollback(grpc::Status(status.error_code(),
 							where(i) + ", reference " + std::to_string(r + 1) + ": " + status.error_message()));
 					allPoints = allPoints && refs[r].isPoint;
@@ -963,7 +968,7 @@ grpc::Status SolidWorksService::FullyDefineSketch(grpc::ServerContext* context,
 	}
 
 	return m_executor.Execute(context, "FullyDefineSketch", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -1008,7 +1013,7 @@ grpc::Status SolidWorksService::FullyDefineSketch(grpc::ServerContext* context,
 
 		space.Attach(sketch);
 		size_t relationsBefore = 0;
-		const grpc::Status failure = [&]() -> grpc::Status {
+		grpc::Status failure = [&]() -> grpc::Status {
 			relationsBefore = SketchRelations(sketch).size();
 			const sld_mcp::v1::DefinitionStatus initial = SketchStatus(sketch);
 			if (initial == sld_mcp::v1::DEFINITION_STATUS_FULLY)
@@ -1022,7 +1027,7 @@ grpc::Status SolidWorksService::FullyDefineSketch(grpc::ServerContext* context,
 			items.Load(sketch);
 			const RefContext ctx{ext, items, space, sketchPid, sketchName};
 			ATL::CComPtr<IDispatch> datum[2];  // horizontal, vertical; null = sketch origin
-			const sld_mcp::v1::SketchRef* datumRefs[2] = {
+			const sld_mcp::v1::SketchRef* const datumRefs[2] = {
 				request->has_horizontal_datum() ? &request->horizontal_datum() : nullptr,
 				request->has_vertical_datum() ? &request->vertical_datum() : nullptr};
 			for (int d = 0; d < 2; ++d)
@@ -1030,15 +1035,15 @@ grpc::Status SolidWorksService::FullyDefineSketch(grpc::ServerContext* context,
 				if (!datumRefs[d] || datumRefs[d]->has_origin())
 					continue;
 				ResolvedRef ref;
-				if (grpc::Status status = ResolveRef(ctx, *datumRefs[d], ref); !status.ok())
+				if (const grpc::Status status = ResolveRef(ctx, *datumRefs[d], ref); !status.ok())
 					return grpc::Status(status.error_code(),
 						std::string(d == 0 ? "horizontal" : "vertical") + " datum: " + status.error_message());
 				datum[d] = ref.obj;
 			}
 
-			const VARIANT_BOOL relations = request->skip_relations() ? VARIANT_FALSE : VARIANT_TRUE;
+			const VARIANT_BOOL useRelations = request->skip_relations() ? VARIANT_FALSE : VARIANT_TRUE;
 			const VARIANT_BOOL dimensions = request->skip_dimensions() ? VARIANT_FALSE : VARIANT_TRUE;
-			const long allRelations = swSketchFullyDefineRelationType_Equal | swSketchFullyDefineRelationType_Horizontal |
+			const long relationsToApply = swSketchFullyDefineRelationType_Equal | swSketchFullyDefineRelationType_Horizontal |
 				swSketchFullyDefineRelationType_Vertical | swSketchFullyDefineRelationType_Tangent |
 				swSketchFullyDefineRelationType_Perpendicular | swSketchFullyDefineRelationType_Colinear |
 				swSketchFullyDefineRelationType_Concentric | swSketchFullyDefineRelationType_Parallel |
@@ -1049,11 +1054,11 @@ grpc::Status SolidWorksService::FullyDefineSketch(grpc::ServerContext* context,
 					for (const auto& entry : items.All())
 					{
 						VARIANT_BOOL selected = VARIANT_FALSE;
-						if (ATL::CComQIPtr<ISketchSegment> segment(entry.obj.p); segment)
+						if (const ATL::CComQIPtr<ISketchSegment> segment(entry.obj.p); segment)
 							segment->Select4(VARIANT_TRUE, nullptr, &selected);
 					}
 				code = swAutodimStatusSuccess;
-				const HRESULT hr = sketchManager->FullyDefineSketch(allEntities, relations, allRelations, dimensions,
+				const HRESULT hr = sketchManager->FullyDefineSketch(allEntities, useRelations, relationsToApply, dimensions,
 					scheme, datum[0], scheme, datum[1], swAutodimHorizontalPlacementBelow,
 					swAutodimVerticalPlacementLeft, &code);
 				doc->ClearSelection2(VARIANT_TRUE);
@@ -1122,7 +1127,7 @@ grpc::Status SolidWorksService::SetDimensionValue(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "give the dimension's name, e.g. D1@Sketch1");
 
 	return m_executor.Execute(context, "SetDimensionValue", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditableModel(swApp, doc); !status.ok())
 			return status;
@@ -1131,7 +1136,7 @@ grpc::Status SolidWorksService::SetDimensionValue(grpc::ServerContext* context,
 		HRESULT hr = doc->Parameter(FromUtf8(request->name()), &param);
 		if (FAILED(hr))
 			return ComError("IModelDoc2::Parameter", hr);
-		ATL::CComQIPtr<IDimension> dim(param.p);
+		const ATL::CComQIPtr<IDimension> dim(param.p);
 		if (!dim)
 			return grpc::Status(grpc::StatusCode::NOT_FOUND,
 				"the active document has no dimension named \"" + request->name() + "\" -- names look like "

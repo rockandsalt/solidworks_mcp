@@ -66,7 +66,7 @@ grpc::Status SolidWorksService::DeleteFeatures(grpc::ServerContext* context,
 	const sld_mcp::v1::ChildFeatures children = request->children();
 
 	return m_executor.Execute(context, "DeleteFeatures", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		long docType = swDocNONE;
 		if (grpc::Status status = GetActiveModel(swApp, doc, docType); !status.ok())
@@ -90,7 +90,7 @@ grpc::Status SolidWorksService::DeleteFeatures(grpc::ServerContext* context,
 		for (int i = 0; i < count; ++i)
 		{
 			size_t index = 0;
-			if (grpc::Status status = ResolveFeatureTarget(ext, tree, ids, request->features(i), index); !status.ok())
+			if (const grpc::Status status = ResolveFeatureTarget(ext, tree, ids, request->features(i), index); !status.ok())
 				return grpc::Status(status.error_code(),
 					"feature " + std::to_string(i + 1) + ": " + status.error_message());
 			const TreeFeature& f = tree[index];
@@ -105,7 +105,7 @@ grpc::Status SolidWorksService::DeleteFeatures(grpc::ServerContext* context,
 		// delete_absorbed those go too.
 		std::vector<std::pair<std::string, std::string>> absorbed;  // name, type
 		std::set<std::string> roots = targetNames;
-		for (size_t index : targets)
+		for (const size_t index : targets)
 			for (const auto& sub : SubFeatures(tree[index].feature))
 			{
 				const std::string name = FeatureName(sub);
@@ -124,16 +124,17 @@ grpc::Status SolidWorksService::DeleteFeatures(grpc::ServerContext* context,
 		{
 			std::set<std::string> seen = roots;
 			std::vector<ATL::CComPtr<IFeature>> queue;
-			for (size_t index : targets)
+			queue.reserve(targets.size());
+			for (const size_t index : targets)
 				queue.push_back(tree[index].feature);
 			if (request->delete_absorbed())
-				for (size_t index : targets)
+				for (const size_t index : targets)
 					for (const auto& sub : SubFeatures(tree[index].feature))
 						queue.push_back(sub);
 			size_t visited = 0;
 			while (!queue.empty() && visited++ < kMaxDependencyWalk)
 			{
-				ATL::CComPtr<IFeature> feature = queue.back();
+				const ATL::CComPtr<IFeature> feature = queue.back();
 				queue.pop_back();
 				for (const auto& child : ChildFeatures(feature))
 				{
@@ -171,7 +172,7 @@ grpc::Status SolidWorksService::DeleteFeatures(grpc::ServerContext* context,
 		HRESULT hr = doc->ClearSelection2(VARIANT_TRUE);
 		if (FAILED(hr))
 			return ComError("IModelDoc2::ClearSelection2", hr);
-		for (size_t index : targets)
+		for (const size_t index : targets)
 		{
 			VARIANT_BOOL selected = VARIANT_FALSE;
 			hr = tree[index].feature->Select2(VARIANT_TRUE, 0, &selected);
@@ -206,7 +207,7 @@ grpc::Status SolidWorksService::DeleteFeatures(grpc::ServerContext* context,
 		for (const auto& f : tree)
 			if (!afterNames.count(f.name) && reported.insert(f.name).second)
 				SetFeatureRef(response->add_deleted(), f.name, f.type);
-		for (size_t index : targets)
+		for (const size_t index : targets)
 			if (afterNames.count(tree[index].name))
 				SetFeatureRef(response->add_not_deleted(), tree[index].name, tree[index].type);
 		for (const auto& [name, type] : absorbed)
@@ -238,7 +239,7 @@ grpc::Status SolidWorksService::DeleteSketchEntities(grpc::ServerContext* contex
 	auto where = [](int i) { return "entity " + std::to_string(i + 1); };
 
 	return m_executor.Execute(context, "DeleteSketchEntities", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -256,7 +257,7 @@ grpc::Status SolidWorksService::DeleteSketchEntities(grpc::ServerContext* contex
 		else
 		{
 			ATL::CComPtr<IDispatch> obj;
-			if (grpc::Status status = ResolvePersistId(ext, request->items(0).sketch_persist_id(), obj); !status.ok())
+			if (const grpc::Status status = ResolvePersistId(ext, request->items(0).sketch_persist_id(), obj); !status.ok())
 				return grpc::Status(status.error_code(), "the entities' sketch " + status.error_message());
 			sketchFeature = ATL::CComQIPtr<IFeature>(obj.p);
 			if (!sketchFeature)
@@ -366,19 +367,19 @@ grpc::Status SolidWorksService::DeleteSketchEntities(grpc::ServerContext* contex
 		if (grpc::Status status = OpenExistingSketch(doc, sketchFeature, openSketch); !status.ok())
 			return status;
 
-		const grpc::Status failure = [&]() -> grpc::Status {
+		grpc::Status failure = [&]() -> grpc::Status {
 			SketchItems open;
 			open.Load(openSketch);
 			HRESULT hr = doc->ClearSelection2(VARIANT_TRUE);
 			if (FAILED(hr))
 				return ComError("IModelDoc2::ClearSelection2", hr);
-			for (size_t i = 0; i < toSelect.size(); ++i)
+			for (const auto& ref : toSelect)
 			{
-				ATL::CComPtr<IDispatch> obj = open.Find(toSelect[i]);
+				const ATL::CComPtr<IDispatch> obj = open.Find(ref);
 				VARIANT_BOOL selected = VARIANT_FALSE;
-				if (ATL::CComQIPtr<ISketchSegment> segment(obj.p); segment)
+				if (const ATL::CComQIPtr<ISketchSegment> segment(obj.p); segment)
 					segment->Select4(VARIANT_TRUE, nullptr, &selected);
-				else if (ATL::CComQIPtr<ISketchPoint> point(obj.p); point)
+				else if (const ATL::CComQIPtr<ISketchPoint> point(obj.p); point)
 					point->Select4(VARIANT_TRUE, nullptr, &selected);
 				if (!selected)
 				{

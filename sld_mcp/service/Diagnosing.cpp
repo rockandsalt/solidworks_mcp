@@ -52,7 +52,7 @@ namespace
 		{
 			ATL::CComPtr<IDispatch> disp;
 			if (SUCCEEDED(relation->GetDisplayDimension(&disp)) && disp)
-				if (ATL::CComQIPtr<IDisplayDimension> display(disp.p); display)
+				if (const ATL::CComQIPtr<IDisplayDimension> display(disp.p); display)
 				{
 					sld_mcp::v1::DimensionInfo info;
 					if (DescribeDimension(display, &info))
@@ -61,7 +61,7 @@ namespace
 		}
 		ATL::CComVariant types;
 		if (SUCCEEDED(relation->GetEntitiesType(&types)))
-			for (long long t : comvariant::ToInt64s(types))
+			for (const long long t : comvariant::ToInt64s(types))
 				out->add_entity_types(static_cast<int32_t>(t));
 		ATL::CComVariant entities;
 		if (SUCCEEDED(relation->GetEntities(&entities)))
@@ -162,7 +162,9 @@ namespace
 	std::vector<WhatsWrongEntry> WhatsWrong(IModelDocExtension* ext)
 	{
 		std::vector<WhatsWrongEntry> out;
-		ATL::CComVariant features, codes, warnings;
+		ATL::CComVariant features;
+		ATL::CComVariant codes;
+		ATL::CComVariant warnings;
 		VARIANT_BOOL ok = VARIANT_FALSE;
 		if (FAILED(ext->GetWhatsWrong(&features, &codes, &warnings, &ok)))
 			return out;
@@ -172,7 +174,7 @@ namespace
 		const auto raw = comvariant::ToDispatches(features);
 		for (size_t i = 0; i < raw.size(); ++i)
 		{
-			ATL::CComQIPtr<IFeature> feature(raw[i].p);
+			const ATL::CComQIPtr<IFeature> feature(raw[i].p);
 			if (!feature)
 				continue;
 			WhatsWrongEntry e;
@@ -192,7 +194,7 @@ grpc::Status SolidWorksService::DiagnoseModel(grpc::ServerContext* context,
 	sld_mcp::v1::DiagnoseModelResponse* response)
 {
 	return m_executor.Execute(context, "DiagnoseModel", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		long docType = swDocNONE;
 		if (grpc::Status status = GetActiveModel(swApp, doc, docType); !status.ok())

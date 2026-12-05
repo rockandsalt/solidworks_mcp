@@ -16,7 +16,7 @@ namespace
 	void AppendFloats(const std::vector<double>& values, google::protobuf::RepeatedField<float>* out)
 	{
 		out->Reserve(out->size() + static_cast<int>(values.size()));
-		for (double v : values)
+		for (const double v : values)
 			out->Add(static_cast<float>(v));
 	}
 
@@ -29,7 +29,7 @@ namespace
 		if (FAILED(face->GetTessTriangles(VARIANT_TRUE, &triangles)))
 			return false;
 		std::vector<double> t = comvariant::ToDoubles(triangles);
-		t.resize(t.size() - t.size() % 9);
+		t.resize(t.size() - (t.size() % 9));
 		if (t.empty())
 			return false;
 		AppendFloats(t, mesh->mutable_triangles());
@@ -77,7 +77,8 @@ namespace
 			return false;
 		const std::array<double, 3> start = { c[0], c[1], c[2] };
 		const std::array<double, 3> end = { c[3], c[4], c[5] };
-		const double t0 = c[6], t1 = c[7];
+		const double t0 = c[6];
+		const double t1 = c[7];
 		control.Checkpoint();
 
 		ATL::CComPtr<ICurve> curve;
@@ -90,15 +91,15 @@ namespace
 			return true;
 		}
 
-		const double gap = std::sqrt((start[0] - end[0]) * (start[0] - end[0]) +
-			(start[1] - end[1]) * (start[1] - end[1]) + (start[2] - end[2]) * (start[2] - end[2]));
+		const double gap = std::sqrt(((start[0] - end[0]) * (start[0] - end[0])) +
+			((start[1] - end[1]) * (start[1] - end[1])) + ((start[2] - end[2]) * (start[2] - end[2])));
 		const int pieces = gap < 1e-9 ? 3 : 1;
 		std::vector<std::array<double, 3>> stops = { start };
 		for (int i = 1; i < pieces; ++i)
 		{
 			control.Checkpoint();
 			std::array<double, 3> p{};
-			if (!CurvePoint(curve, t0 + (t1 - t0) * i / pieces, p))
+			if (!CurvePoint(curve, t0 + ((t1 - t0) * i / pieces), p))
 				break;
 			stops.push_back(p);
 		}
@@ -108,8 +109,8 @@ namespace
 		for (size_t i = 0; ok && i + 1 < stops.size(); ++i)
 		{
 			control.Checkpoint();
-			ATL::CComVariant from = comvariant::FromDoubles(stops[i].data(), 3);
-			ATL::CComVariant to = comvariant::FromDoubles(stops[i + 1].data(), 3);
+			const ATL::CComVariant from = comvariant::FromDoubles(stops[i].data(), 3);
+			const ATL::CComVariant to = comvariant::FromDoubles(stops[i + 1].data(), 3);
 			ATL::CComVariant tess;
 			std::vector<double> segment;
 			if (FAILED(curve->GetTessPts(chordTolerance, lengthTolerance, from, to, &tess)) ||
@@ -118,7 +119,7 @@ namespace
 				ok = false;
 				break;
 			}
-			segment.resize(segment.size() - segment.size() % 3);
+			segment.resize(segment.size() - (segment.size() % 3));
 			// Each piece starts where the last one ended.
 			points.insert(points.end(), segment.begin() + (points.empty() ? 0 : 3), segment.end());
 		}
@@ -132,7 +133,7 @@ namespace
 		{
 			control.Checkpoint();
 			std::array<double, 3> p{};
-			if (CurvePoint(curve, t0 + (t1 - t0) * i / kSamples, p))
+			if (CurvePoint(curve, t0 + ((t1 - t0) * i / kSamples), p))
 				points.insert(points.end(), p.begin(), p.end());
 		}
 		if (points.size() >= 6)
@@ -150,7 +151,7 @@ namespace
 		{
 			const auto* bytes = static_cast<const unsigned char*>(data);
 			for (size_t i = 0; i < size; ++i)
-				m_hash = (m_hash ^ bytes[i]) * 1099511628211ull;
+				m_hash = (m_hash ^ bytes[i]) * 1099511628211ULL;
 		}
 		// Length first, so "ab" + "c" and "a" + "bc" differ.
 		void Add(const std::string& s)
@@ -163,10 +164,10 @@ namespace
 		{
 			Add(&value, sizeof value);
 		}
-		uint64_t Get() const { return m_hash ? m_hash : 1; }
+		[[nodiscard]] uint64_t Get() const { return m_hash ? m_hash : 1; }
 
 	private:
-		uint64_t m_hash = 14695981039346656037ull;
+		uint64_t m_hash = 14695981039346656037ULL;
 	};
 }
 
@@ -207,7 +208,7 @@ grpc::Status SolidWorksService::GetMesh(grpc::ServerContext* context,
 		Eigen::AlignedBox3d sizeBox;
 		if (isAssembly)
 		{
-			ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p);
+			const ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p);
 			if (!assembly)
 				return grpc::Status(grpc::StatusCode::INTERNAL, "active assembly has no IAssemblyDoc interface");
 			ATL::CComQIPtr<IMathUtility> math;
@@ -232,7 +233,7 @@ grpc::Status SolidWorksService::GetMesh(grpc::ServerContext* context,
 		}
 		else
 		{
-			ATL::CComQIPtr<IPartDoc> part(doc.p);
+			const ATL::CComQIPtr<IPartDoc> part(doc.p);
 			if (!part)
 				return grpc::Status(grpc::StatusCode::INTERNAL, "active part has no IPartDoc interface");
 			ATL::CComVariant all;
@@ -242,7 +243,7 @@ grpc::Status SolidWorksService::GetMesh(grpc::ServerContext* context,
 			for (const auto& disp : comvariant::ToDispatches(all))
 			{
 				control.Checkpoint();
-				if (ATL::CComQIPtr<IBody2> body(disp.p); body)
+				if (const ATL::CComQIPtr<IBody2> body(disp.p); body)
 				{
 					bodies.emplace_back(ATL::CComPtr<IBody2>(body), std::string());
 					ATL::CComVariant box;
@@ -296,7 +297,8 @@ grpc::Status SolidWorksService::GetMesh(grpc::ServerContext* context,
 		const double chordTolerance = size * 1e-3;
 		const double lengthTolerance = size * 0.05;
 
-		size_t faceCount = 0, edgeCount = 0;
+		size_t faceCount = 0;
+		size_t edgeCount = 0;
 		bool truncated = false;
 		for (const auto& [body, componentId] : bodies)
 		{
@@ -309,7 +311,7 @@ grpc::Status SolidWorksService::GetMesh(grpc::ServerContext* context,
 				for (const auto& disp : comvariant::ToDispatches(faces))
 				{
 					control.Checkpoint();
-					ATL::CComQIPtr<IFace2> face(disp.p);
+					const ATL::CComQIPtr<IFace2> face(disp.p);
 					if (!face)
 						continue;
 					if (faceCount >= kMaxMeshFaces)
@@ -345,7 +347,7 @@ grpc::Status SolidWorksService::GetMesh(grpc::ServerContext* context,
 				for (const auto& disp : comvariant::ToDispatches(edges))
 				{
 					control.Checkpoint();
-					ATL::CComQIPtr<IEdge> edge(disp.p);
+					const ATL::CComQIPtr<IEdge> edge(disp.p);
 					if (!edge)
 						continue;
 					if (edgeCount >= kMaxMeshEdges)

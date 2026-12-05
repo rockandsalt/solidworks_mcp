@@ -15,7 +15,7 @@ namespace sld_mcp::service
 			if (!std::isfinite(value))
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "preference double must be finite: " + std::to_string(id));
 
-		const long none = swDetailingNoOptionSpecified;
+		constexpr long none = swDetailingNoOptionSpecified;
 		struct Restore { std::string name; std::function<bool()> write; };
 		std::vector<Restore> undo;
 		auto refused = [&](const std::string& why) {
@@ -32,11 +32,12 @@ namespace sld_mcp::service
 		};
 		for (const auto& [id, value] : request.set_toggles())
 		{
-			VARIANT_BOOL old = VARIANT_FALSE, ok = VARIANT_FALSE;
+			VARIANT_BOOL old = VARIANT_FALSE;
+			VARIANT_BOOL ok = VARIANT_FALSE;
 			const std::string what = "toggle " + std::to_string(id);
 			if (FAILED(ext->GetUserPreferenceToggle(id, none, &old)))
 				return refused("couldn't read original " + what);
-			undo.push_back({ what, [ext, id, old, none] {
+			undo.push_back({ what, [ext, id = id, old] {
 				VARIANT_BOOL restored = VARIANT_FALSE;
 				return SUCCEEDED(ext->SetUserPreferenceToggle(id, none, old, &restored)) && restored;
 			} });
@@ -50,7 +51,7 @@ namespace sld_mcp::service
 			const std::string what = "integer " + std::to_string(id);
 			if (FAILED(ext->GetUserPreferenceInteger(id, none, &old)))
 				return refused("couldn't read original " + what);
-			undo.push_back({ what, [ext, id, old, none] {
+			undo.push_back({ what, [ext, id = id, old] {
 				VARIANT_BOOL restored = VARIANT_FALSE;
 				return SUCCEEDED(ext->SetUserPreferenceInteger(id, none, old, &restored)) && restored;
 			} });
@@ -64,7 +65,7 @@ namespace sld_mcp::service
 			const std::string what = "double " + std::to_string(id);
 			if (FAILED(ext->GetUserPreferenceDouble(id, none, &old)))
 				return refused("couldn't read original " + what);
-			undo.push_back({ what, [ext, id, old, none] {
+			undo.push_back({ what, [ext, id = id, old] {
 				VARIANT_BOOL restored = VARIANT_FALSE;
 				return SUCCEEDED(ext->SetUserPreferenceDouble(id, none, old, &restored)) && restored;
 			} });

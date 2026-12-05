@@ -18,9 +18,9 @@ namespace sld_mcp::service
 	{
 		feature.Release();
 		const ATL::CComBSTR bstr = FromUtf8(name);
-		if (ATL::CComQIPtr<IPartDoc> part(doc); part)
+		if (const ATL::CComQIPtr<IPartDoc> part(doc); part)
 			part->IFeatureByName(bstr, &feature);
-		else if (ATL::CComQIPtr<IAssemblyDoc> assembly(doc); assembly)
+		else if (const ATL::CComQIPtr<IAssemblyDoc> assembly(doc); assembly)
 			assembly->IFeatureByName(bstr, &feature);
 		if (!feature)
 			return grpc::Status(grpc::StatusCode::NOT_FOUND,
@@ -108,8 +108,8 @@ namespace sld_mcp::service
 	{
 		std::vector<ATL::CComPtr<IFeature>> out;
 		for (const auto& disp : comvariant::ToDispatches(list))
-			if (ATL::CComQIPtr<IFeature> feature(disp.p); feature)
-				out.push_back(ATL::CComPtr<IFeature>(feature));
+			if (const ATL::CComQIPtr<IFeature> feature(disp.p); feature)
+				out.emplace_back(feature);
 		return out;
 	}
 
@@ -197,7 +197,7 @@ namespace sld_mcp::service
 			ATL::CComPtr<IDispatch> obj;
 			if (grpc::Status status = ResolvePersistId(ext, target.persist_id(), obj); !status.ok())
 				return status;
-			ATL::CComQIPtr<IFeature> feature(obj.p);
+			const ATL::CComQIPtr<IFeature> feature(obj.p);
 			if (!feature)
 			{
 				if (ATL::CComQIPtr<IComponent2>(obj.p))
@@ -219,7 +219,7 @@ namespace sld_mcp::service
 					sameName.push_back(i);
 				}
 			const std::string pid = ids.Get(feature);
-			for (size_t i : sameName)
+			for (const size_t i : sameName)
 				if (!pid.empty() && ids.Get(tree[i].feature) == pid)
 				{
 					index = i;
@@ -319,7 +319,7 @@ namespace sld_mcp::service
 			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
 				"SolidWorks rejected that change to \"" + name + "\", so it's unchanged -- " + edit.rejected);
 
-		HRESULT hr = doc->EditRebuild3(&rebuilt);
+		const HRESULT hr = doc->EditRebuild3(&rebuilt);
 		if (FAILED(hr))
 			return ComError("IModelDoc2::EditRebuild3", hr);
 

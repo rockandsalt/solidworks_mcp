@@ -20,8 +20,8 @@ namespace sld_mcp::service
 			std::vector<double> m;
 			if (FAILED(xform->get_ArrayData(&data)) || (m = comvariant::ToDoubles(data)).size() < 12)
 				return false;
-			for (int a = 0; a < 3; ++a)
-				axes[a] = Eigen::Vector3d(m[3 * a], m[3 * a + 1], m[3 * a + 2]).normalized();
+			for (size_t a = 0; a < 3; ++a)
+				axes[a] = Eigen::Vector3d(m[3 * a], m[(3 * a) + 1], m[(3 * a) + 2]).normalized();
 			origin = Eigen::Vector3d(m[9], m[10], m[11]);
 			return true;
 		}
@@ -61,7 +61,7 @@ namespace sld_mcp::service
 	{
 		if (!obj)
 			return "nothing";
-		if (ATL::CComQIPtr<IFeature> feature(obj); feature)
+		if (const ATL::CComQIPtr<IFeature> feature(obj); feature)
 			return FeatureName(feature);
 		if (ATL::CComQIPtr<IFace2>(obj))
 			return "face";
@@ -87,7 +87,8 @@ namespace sld_mcp::service
 		if (type == "CoordSys")
 		{
 			ATL::CComPtr<IMathTransform> xform;
-			Eigen::Vector3d origin, axes[3];
+			Eigen::Vector3d origin;
+			Eigen::Vector3d axes[3];
 			if (!ext || FAILED(ext->GetCoordinateSystemTransformByName(FromUtf8(FeatureName(feature)), &xform)) ||
 				!xform || !FrameOf(xform, origin, axes))
 				return false;
@@ -103,9 +104,10 @@ namespace sld_mcp::service
 			return false;
 		if (type == "RefPlane")
 		{
-			ATL::CComQIPtr<IRefPlane> plane(specific.p);
+			const ATL::CComQIPtr<IRefPlane> plane(specific.p);
 			ATL::CComPtr<IMathTransform> xform;
-			Eigen::Vector3d origin, axes[3];
+			Eigen::Vector3d origin;
+			Eigen::Vector3d axes[3];
 			// The plane is the XY plane of its transform's frame.
 			if (!plane || FAILED(plane->get_Transform(&xform)) || !xform || !FrameOf(xform, origin, axes))
 				return false;
@@ -117,12 +119,13 @@ namespace sld_mcp::service
 		}
 		if (type == "RefAxis")
 		{
-			ATL::CComQIPtr<IRefAxis> axis(specific.p);
+			const ATL::CComQIPtr<IRefAxis> axis(specific.p);
 			ATL::CComVariant params;
 			std::vector<double> p;  // [start xyz, end xyz]
 			if (!axis || FAILED(axis->GetRefAxisParams(&params)) || (p = comvariant::ToDoubles(params)).size() < 6)
 				return false;
-			const Eigen::Vector3d start(p[0], p[1], p[2]), end(p[3], p[4], p[5]);
+			const Eigen::Vector3d start(p[0], p[1], p[2]);
+			const Eigen::Vector3d end(p[3], p[4], p[5]);
 			SetVec3(out->mutable_origin(), start);
 			SetVec3(out->mutable_direction(), (end - start).normalized());
 			out->set_length((end - start).norm());
@@ -130,14 +133,14 @@ namespace sld_mcp::service
 		}
 		if (type == "RefPoint")
 		{
-			ATL::CComQIPtr<IRefPoint> point(specific.p);
+			const ATL::CComQIPtr<IRefPoint> point(specific.p);
 			ATL::CComPtr<IMathPoint> at;
 			ATL::CComVariant data;
 			std::vector<double> p;
 			if (!point || FAILED(point->GetRefPoint(&at)) || !at || FAILED(at->get_ArrayData(&data)) ||
 				(p = comvariant::ToDoubles(data)).size() < 3)
 				return false;
-			SetVec3(out->mutable_origin(), &p[0]);
+			SetVec3(out->mutable_origin(), p.data());
 			return true;
 		}
 		return false;
@@ -153,7 +156,7 @@ namespace sld_mcp::service
 		{
 			if (grpc::Status status = ResolvePersistId(ext, ref.model_persist_id(), out.obj); !status.ok())
 				return status;
-			if (ATL::CComQIPtr<IFeature> feature(out.obj.p); feature)
+			if (const ATL::CComQIPtr<IFeature> feature(out.obj.p); feature)
 				return PickFeature(feature, out);
 			out.kind = Pick::Entity;
 			if (ATL::CComQIPtr<IFace2>(out.obj.p))
@@ -170,10 +173,10 @@ namespace sld_mcp::service
 		case Ref::kSketchItem:
 		{
 			ATL::CComPtr<IDispatch> sketchObj;
-			if (grpc::Status status = ResolvePersistId(ext, ref.sketch_item().sketch_persist_id(), sketchObj);
+			if (const grpc::Status status = ResolvePersistId(ext, ref.sketch_item().sketch_persist_id(), sketchObj);
 				!status.ok())
 				return grpc::Status(status.error_code(), "the entity's sketch " + status.error_message());
-			ATL::CComQIPtr<IFeature> sketchFeature(sketchObj.p);
+			const ATL::CComQIPtr<IFeature> sketchFeature(sketchObj.p);
 			ATL::CComPtr<ISketch> sketch;
 			if (!sketchFeature)
 				return grpc::Status(grpc::StatusCode::INTERNAL, "a sketch reference didn't resolve to a feature");
@@ -186,7 +189,7 @@ namespace sld_mcp::service
 				return grpc::Status(grpc::StatusCode::NOT_FOUND,
 					"no such entity in sketch \"" + FeatureName(sketchFeature) +
 					"\" (deleted or merged?) -- inspect the sketch again for current IDs");
-			if (ATL::CComQIPtr<ISketchSegment> segment(out.obj.p); segment)
+			if (const ATL::CComQIPtr<ISketchSegment> segment(out.obj.p); segment)
 			{
 				out.kind = Pick::SketchSegment;
 				out.what = SketchSegmentName(segment);
@@ -248,22 +251,22 @@ namespace sld_mcp::service
 		{
 		case Pick::Entity:
 		{
-			ATL::CComQIPtr<IEntity> entity(pick.obj.p);
+			const ATL::CComQIPtr<IEntity> entity(pick.obj.p);
 			return entity && SUCCEEDED(entity->Select4(VARIANT_TRUE, data, &selected)) && selected;
 		}
 		case Pick::Feature:
 		{
-			ATL::CComQIPtr<IFeature> feature(pick.obj.p);
+			const ATL::CComQIPtr<IFeature> feature(pick.obj.p);
 			return feature && SUCCEEDED(feature->Select2(VARIANT_TRUE, mark, &selected)) && selected;
 		}
 		case Pick::SketchSegment:
 		{
-			ATL::CComQIPtr<ISketchSegment> segment(pick.obj.p);
+			const ATL::CComQIPtr<ISketchSegment> segment(pick.obj.p);
 			return segment && SUCCEEDED(segment->Select4(VARIANT_TRUE, data, &selected)) && selected;
 		}
 		case Pick::SketchPoint:
 		{
-			ATL::CComQIPtr<ISketchPoint> point(pick.obj.p);
+			const ATL::CComQIPtr<ISketchPoint> point(pick.obj.p);
 			return point && SUCCEEDED(point->Select4(VARIANT_TRUE, data, &selected)) && selected;
 		}
 		case Pick::ByName:
@@ -277,7 +280,7 @@ namespace sld_mcp::service
 		long mark, const std::string& label)
 	{
 		Pick pick;
-		if (grpc::Status status = ResolvePick(doc, ext, ref, pick); !status.ok())
+		if (const grpc::Status status = ResolvePick(doc, ext, ref, pick); !status.ok())
 			return grpc::Status(status.error_code(), label + ": " + status.error_message());
 		picks.push_back(pick);
 		marks.push_back(mark);

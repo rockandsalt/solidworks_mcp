@@ -7,7 +7,7 @@ namespace sld_mcp::service
 	grpc::Status ComError(const char* what, HRESULT hr)
 	{
 		char message[128];
-		std::snprintf(message, sizeof(message), "%s failed (HRESULT 0x%08lX)",
+		(void)std::snprintf(message, sizeof(message), "%s failed (HRESULT 0x%08lX)",
 			what, static_cast<unsigned long>(hr));
 		return grpc::Status(grpc::StatusCode::INTERNAL, message);
 	}
@@ -76,7 +76,7 @@ namespace sld_mcp::service
 		// InsertSketch toggles, and features can't be added while a sketch is
 		// being edited, so insist on a closed one.
 		ATL::CComPtr<ISketch> openSketch;
-		HRESULT hr = doc->IGetActiveSketch2(&openSketch);
+		const HRESULT hr = doc->IGetActiveSketch2(&openSketch);
 		if (FAILED(hr))
 			return ComError("IModelDoc2::IGetActiveSketch2", hr);
 		if (openSketch)
@@ -106,16 +106,17 @@ namespace sld_mcp::service
 		if (grpc::Status status = CheckNoOpenSketch(doc); !status.ok())
 			return status;
 
-		ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p);
+		const ATL::CComQIPtr<IAssemblyDoc> assembly(doc.p);
 		if (!assembly)
 			return grpc::Status(grpc::StatusCode::INTERNAL, "active assembly has no IAssemblyDoc interface");
 		ATL::CComPtr<IDispatch> target;
-		HRESULT hr = assembly->GetEditTarget(&target);
+		const HRESULT hr = assembly->GetEditTarget(&target);
 		if (FAILED(hr))
 			return ComError("IAssemblyDoc::GetEditTarget", hr);
 		if (target)
 		{
-			ATL::CComPtr<IUnknown> targetIdentity, docIdentity;
+			ATL::CComPtr<IUnknown> targetIdentity;
+			ATL::CComPtr<IUnknown> docIdentity;
 			target->QueryInterface(IID_PPV_ARGS(&targetIdentity));
 			doc->QueryInterface(IID_PPV_ARGS(&docIdentity));
 			if (targetIdentity != docIdentity)
@@ -128,7 +129,7 @@ namespace sld_mcp::service
 
 	grpc::Status GetExtension(IModelDoc2* doc, ATL::CComPtr<IModelDocExtension>& ext)
 	{
-		HRESULT hr = doc->get_Extension(&ext);
+		const HRESULT hr = doc->get_Extension(&ext);
 		if (FAILED(hr))
 			return ComError("IModelDoc2::Extension", hr);
 		if (!ext)
@@ -139,9 +140,9 @@ namespace sld_mcp::service
 	grpc::Status ResolvePersistId(IModelDocExtension* ext, const std::string& persistId,
 		ATL::CComPtr<IDispatch>& obj)
 	{
-		ATL::CComVariant id = comvariant::FromBytes(persistId);
+		const ATL::CComVariant id = comvariant::FromBytes(persistId);
 		long state = swPersistReferencedObject_Ok;
-		HRESULT hr = ext->GetObjectByPersistReference3(id, &state, &obj);
+		const HRESULT hr = ext->GetObjectByPersistReference3(id, &state, &obj);
 		if (FAILED(hr))
 			return ComError("IModelDocExtension::GetObjectByPersistReference3", hr);
 		if (obj && state == swPersistReferencedObject_Ok)
@@ -180,7 +181,7 @@ namespace sld_mcp::service
 	{
 		if (box.size() < 6)
 			return;
-		SetVec3(out->mutable_min(), &box[0]);
+		SetVec3(out->mutable_min(), box.data());
 		SetVec3(out->mutable_max(), &box[3]);
 	}
 
@@ -212,15 +213,15 @@ namespace sld_mcp::service
 	{
 		if (!xform || !math)
 			return false;
-		ATL::CComVariant data = comvariant::FromDoubles(in.data(), 3);
+		const ATL::CComVariant data = comvariant::FromDoubles(in.data(), 3);
 		ATL::CComPtr<IDispatch> pointDisp;
 		if (FAILED(math->CreatePoint(data, &pointDisp)))
 			return false;
-		ATL::CComQIPtr<IMathPoint> point(pointDisp.p);
+		const ATL::CComQIPtr<IMathPoint> point(pointDisp.p);
 		ATL::CComPtr<IDispatch> movedDisp;
 		if (!point || FAILED(point->MultiplyTransform(xform, &movedDisp)))
 			return false;
-		ATL::CComQIPtr<IMathPoint> moved(movedDisp.p);
+		const ATL::CComQIPtr<IMathPoint> moved(movedDisp.p);
 		ATL::CComVariant result;
 		if (!moved || FAILED(moved->get_ArrayData(&result)))
 			return false;
@@ -234,7 +235,7 @@ namespace sld_mcp::service
 	grpc::Status GetMathUtility(ISldWorks* swApp, ATL::CComQIPtr<IMathUtility>& math)
 	{
 		ATL::CComPtr<IDispatch> mathDisp;
-		HRESULT hr = swApp->GetMathUtility(&mathDisp);
+		const HRESULT hr = swApp->GetMathUtility(&mathDisp);
 		if (FAILED(hr))
 			return ComError("ISldWorks::GetMathUtility", hr);
 		math = mathDisp;
@@ -263,7 +264,8 @@ namespace sld_mcp::service
 					info->add_face_persist_ids(ids.Get(face));
 
 		// [start point, end point, start param, end param, ...]
-		double t0 = 0.0, t1 = 0.0;
+		double t0 = 0.0;
+		double t1 = 0.0;
 		bool haveParams = false;
 		ATL::CComVariant curveParams;
 		if (SUCCEEDED(edge->GetCurveParams2(&curveParams)))
@@ -271,7 +273,7 @@ namespace sld_mcp::service
 			const std::vector<double> c = comvariant::ToDoubles(curveParams);
 			if (c.size() >= 8)
 			{
-				SetVec3(info->mutable_start(), &c[0]);
+				SetVec3(info->mutable_start(), c.data());
 				SetVec3(info->mutable_end(), &c[3]);
 				t0 = c[6];
 				t1 = c[7];
@@ -318,7 +320,7 @@ namespace sld_mcp::service
 			std::vector<double> p;
 			if (SUCCEEDED(curve->get_CircleParams(&params)) && (p = comvariant::ToDoubles(params)).size() >= 7)
 			{
-				SetVec3(info->mutable_center(), &p[0]);
+				SetVec3(info->mutable_center(), p.data());
 				SetVec3(info->mutable_axis(), &p[3]);
 				info->set_radius(p[6]);
 			}
@@ -342,7 +344,8 @@ namespace sld_mcp::service
 
 	bool SameObject(IUnknown* a, IUnknown* b)
 	{
-		ATL::CComPtr<IUnknown> ia, ib;
+		ATL::CComPtr<IUnknown> ia;
+		ATL::CComPtr<IUnknown> ib;
 		if (!a || !b || FAILED(a->QueryInterface(IID_PPV_ARGS(&ia))) || FAILED(b->QueryInterface(IID_PPV_ARGS(&ib))))
 			return false;
 		return ia == ib;

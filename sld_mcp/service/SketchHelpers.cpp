@@ -83,7 +83,7 @@ namespace sld_mcp::service
 	grpc::Status FindSketchByName(IModelDoc2* doc, const std::string& name, ATL::CComPtr<IFeature>& sketch,
 		bool allow3D)
 	{
-		ATL::CComQIPtr<IPartDoc> part(doc);
+		const ATL::CComQIPtr<IPartDoc> part(doc);
 		if (!part)
 			return grpc::Status(grpc::StatusCode::INTERNAL, "active part has no IPartDoc interface");
 		HRESULT hr = part->IFeatureByName(FromUtf8(name), &sketch);
@@ -122,7 +122,7 @@ namespace sld_mcp::service
 		{
 			if (!disp)
 				continue;
-			ATL::CComQIPtr<ISketchContour> contour(disp.p);
+			const ATL::CComQIPtr<ISketchContour> contour(disp.p);
 			VARIANT_BOOL closed = VARIANT_FALSE;
 			if (!contour || FAILED(contour->IsClosed(&closed)))
 				return false;
@@ -209,7 +209,7 @@ namespace sld_mcp::service
 	grpc::Status SketchOf(IFeature* feature, ATL::CComPtr<ISketch>& sketch)
 	{
 		ATL::CComPtr<IDispatch> specific;
-		HRESULT hr = feature->GetSpecificFeature2(&specific);
+		const HRESULT hr = feature->GetSpecificFeature2(&specific);
 		if (FAILED(hr))
 			return ComError("IFeature::GetSpecificFeature2", hr);
 		sketch.Release();
@@ -251,7 +251,7 @@ namespace sld_mcp::service
 
 	grpc::Status GetSketchManager(IModelDoc2* doc, ATL::CComPtr<ISketchManager>& sketchManager)
 	{
-		HRESULT hr = doc->get_SketchManager(&sketchManager);
+		const HRESULT hr = doc->get_SketchManager(&sketchManager);
 		if (FAILED(hr))
 			return ComError("IModelDoc2::SketchManager", hr);
 		if (!sketchManager)
@@ -261,7 +261,7 @@ namespace sld_mcp::service
 
 	std::string PersistIdOf(IModelDocExtension* ext, IUnknown* obj)
 	{
-		ATL::CComQIPtr<IDispatch> disp(obj);
+		const ATL::CComQIPtr<IDispatch> disp(obj);
 		ATL::CComVariant id;
 		if (!disp || FAILED(ext->GetPersistReference3(disp, &id)))
 			return {};
@@ -295,13 +295,13 @@ namespace sld_mcp::service
 		if (!entity)
 			return false;
 		ATL::CComVariant id;
-		if (ATL::CComQIPtr<ISketchSegment> segment(entity); segment)
+		if (const ATL::CComQIPtr<ISketchSegment> segment(entity); segment)
 		{
 			isPoint = false;
 			if (FAILED(segment->GetID(&id)))
 				return false;
 		}
-		else if (ATL::CComQIPtr<ISketchPoint> point(entity); point)
+		else if (const ATL::CComQIPtr<ISketchPoint> point(entity); point)
 		{
 			isPoint = true;
 			if (FAILED(point->GetID(&id)))
@@ -320,7 +320,8 @@ namespace sld_mcp::service
 	bool SetItemRef(IDispatch* entity, const std::string& sketchPid, sld_mcp::v1::SketchItemRef* ref)
 	{
 		bool isPoint = false;
-		long long id0 = 0, id1 = 0;
+		long long id0 = 0;
+		long long id1 = 0;
 		if (!SketchEntityId(entity, isPoint, id0, id1))
 			return false;
 		ref->set_sketch_persist_id(sketchPid);
@@ -328,7 +329,7 @@ namespace sld_mcp::service
 		ref->set_id0(id0);
 		ref->set_id1(id1);
 		long type = 0;
-		if (ATL::CComQIPtr<ISketchSegment> segment(entity); segment && SUCCEEDED(segment->GetType(&type)))
+		if (const ATL::CComQIPtr<ISketchSegment> segment(entity); segment && SUCCEEDED(segment->GetType(&type)))
 			ref->set_segment_type(static_cast<int32_t>(type));
 		return true;
 	}
@@ -336,16 +337,16 @@ namespace sld_mcp::service
 	long ItemStatus(IDispatch* entity)
 	{
 		long status = 0;
-		if (ATL::CComQIPtr<ISketchSegment> segment(entity); segment)
+		if (const ATL::CComQIPtr<ISketchSegment> segment(entity); segment)
 			segment->get_Status(&status);
-		else if (ATL::CComQIPtr<ISketchPoint> point(entity); point)
+		else if (const ATL::CComQIPtr<ISketchPoint> point(entity); point)
 			point->get_Status(&status);
 		return status;
 	}
 
 	bool PointPosition(IDispatch* pointDisp, double out[3])
 	{
-		ATL::CComQIPtr<ISketchPoint> point(pointDisp);
+		const ATL::CComQIPtr<ISketchPoint> point(pointDisp);
 		if (!point || FAILED(point->get_X(&out[0])) || FAILED(point->get_Y(&out[1])))
 			return false;
 		// 0 in a 2D sketch.
@@ -371,7 +372,7 @@ namespace sld_mcp::service
 			return false;
 		item->set_status(ToDefinitionStatus(ItemStatus(entity)));
 
-		if (ATL::CComQIPtr<ISketchPoint> point(entity); point)
+		if (const ATL::CComQIPtr<ISketchPoint> point(entity); point)
 		{
 			item->set_type(sld_mcp::v1::SKETCH_ITEM_TYPE_POINT);
 			double p[3];
@@ -379,7 +380,7 @@ namespace sld_mcp::service
 				SetVec3(item->mutable_position(), p);
 			return true;
 		}
-		ATL::CComQIPtr<ISketchSegment> segment(entity);
+		const ATL::CComQIPtr<ISketchSegment> segment(entity);
 		if (!segment)
 			return false;
 
@@ -419,15 +420,16 @@ namespace sld_mcp::service
 		case swSketchLINE:
 		{
 			item->set_type(sld_mcp::v1::SKETCH_ITEM_TYPE_LINE);
-			ATL::CComQIPtr<ISketchLine> line(segment);
-			ATL::CComPtr<IDispatch> start, end;
+			const ATL::CComQIPtr<ISketchLine> line(segment);
+			ATL::CComPtr<IDispatch> start;
+			ATL::CComPtr<IDispatch> end;
 			if (line && SUCCEEDED(line->GetStartPoint2(&start)) && SUCCEEDED(line->GetEndPoint2(&end)))
 				startEnd(start, end);
 			break;
 		}
 		case swSketchARC:
 		{
-			ATL::CComQIPtr<ISketchArc> arc(segment);
+			const ATL::CComQIPtr<ISketchArc> arc(segment);
 			int circle = 0;
 			if (arc)
 				arc->IsCircle(&circle);
@@ -440,7 +442,8 @@ namespace sld_mcp::service
 			double radius = 0.0;
 			if (SUCCEEDED(arc->GetRadius(&radius)))
 				item->set_radius(radius);
-			ATL::CComPtr<IDispatch> start, end;
+			ATL::CComPtr<IDispatch> start;
+			ATL::CComPtr<IDispatch> end;
 			if (!circle && SUCCEEDED(arc->GetStartPoint2(&start)) && SUCCEEDED(arc->GetEndPoint2(&end)))
 				startEnd(start, end);
 			break;
@@ -448,7 +451,7 @@ namespace sld_mcp::service
 		case swSketchSPLINE:
 		{
 			item->set_type(sld_mcp::v1::SKETCH_ITEM_TYPE_SPLINE);
-			ATL::CComQIPtr<ISketchSpline> spline(segment);
+			const ATL::CComQIPtr<ISketchSpline> spline(segment);
 			ATL::CComVariant points;
 			if (spline && SUCCEEDED(spline->GetPoints2(&points)))
 			{
@@ -461,10 +464,14 @@ namespace sld_mcp::service
 		case swSketchELLIPSE:
 		{
 			item->set_type(sld_mcp::v1::SKETCH_ITEM_TYPE_ELLIPSE);
-			ATL::CComQIPtr<ISketchEllipse> ellipse(segment);
+			const ATL::CComQIPtr<ISketchEllipse> ellipse(segment);
 			if (!ellipse)
 				break;
-			ATL::CComPtr<IDispatch> center, major, minor, start, end;
+			ATL::CComPtr<IDispatch> center;
+			ATL::CComPtr<IDispatch> major;
+			ATL::CComPtr<IDispatch> minor;
+			ATL::CComPtr<IDispatch> start;
+			ATL::CComPtr<IDispatch> end;
 			if (SUCCEEDED(ellipse->GetCenterPoint2(&center)))
 				SetItemPoint(center, sketchPid, item->mutable_center(), item->mutable_center_point());
 			if (SUCCEEDED(ellipse->GetMajorPoint2(&major)))
@@ -474,7 +481,8 @@ namespace sld_mcp::service
 			// A whole ellipse has no ends to speak of.
 			if (SUCCEEDED(ellipse->GetStartPoint2(&start)) && SUCCEEDED(ellipse->GetEndPoint2(&end)))
 			{
-				double a[3], b[3];
+				double a[3];
+				double b[3];
 				if (start && end && PointPosition(start, a) && PointPosition(end, b) &&
 					(Eigen::Vector3d(a[0], a[1], a[2]) - Eigen::Vector3d(b[0], b[1], b[2])).norm() > 1e-9)
 					startEnd(start, end);
@@ -496,10 +504,11 @@ namespace sld_mcp::service
 		{
 			if (e.point || e.type != swSketchARC)
 				continue;
-			ATL::CComQIPtr<ISketchArc> arc(e.obj.p);
+			const ATL::CComQIPtr<ISketchArc> arc(e.obj.p);
 			ATL::CComPtr<IDispatch> center;
 			ATL::CComVariant normal;
-			double c[3], radius = 0.0;
+			double c[3];
+			double radius = 0.0;
 			if (!arc || FAILED(arc->GetCenterPoint2(&center)) || !PointPosition(center, c) ||
 				FAILED(arc->GetRadius(&radius)) || FAILED(arc->GetNormalVector(&normal)))
 				continue;
@@ -558,8 +567,8 @@ namespace sld_mcp::service
 				continue;
 			// Same sketch, different bytes? Compare by name.
 			ATL::CComPtr<IDispatch> obj;
-			grpc::Status status = ResolvePersistId(ext, refs[i].item().sketch_persist_id(), obj);
-			ATL::CComQIPtr<IFeature> other(obj.p);
+			const grpc::Status status = ResolvePersistId(ext, refs[i].item().sketch_persist_id(), obj);
+			const ATL::CComQIPtr<IFeature> other(obj.p);
 			const std::string otherName = other ? FeatureName(other) : std::string();
 			if (status.ok() && otherName == sketchName)
 				continue;
@@ -580,7 +589,7 @@ namespace sld_mcp::service
 		if (FAILED(sketch->get_RelationManager(&manager)) || !manager || FAILED(manager->GetRelations(filter, &list)))
 			return out;
 		for (const auto& disp : comvariant::ToDispatches(list))
-			if (ATL::CComQIPtr<ISketchRelation> relation(disp.p); relation)
+			if (const ATL::CComQIPtr<ISketchRelation> relation(disp.p); relation)
 				out.push_back(relation);
 		return out;
 	}
@@ -609,7 +618,7 @@ namespace sld_mcp::service
 		if (!sketchName.empty())
 			return FindSketchByName(doc, sketchName, sketchFeature);
 		ATL::CComPtr<IDispatch> obj;
-		if (grpc::Status status = ResolvePersistId(ext, first.sketch_persist_id(), obj); !status.ok())
+		if (const grpc::Status status = ResolvePersistId(ext, first.sketch_persist_id(), obj); !status.ok())
 			return grpc::Status(status.error_code(), "the entities' sketch " + status.error_message());
 		sketchFeature = ATL::CComQIPtr<IFeature>(obj.p);
 		if (!sketchFeature)
@@ -628,11 +637,11 @@ namespace sld_mcp::service
 	{
 		for (size_t i = 0; i < refs.size(); ++i)
 		{
-			ATL::CComPtr<IDispatch> obj = open.Find(refs[i]);
+			const ATL::CComPtr<IDispatch> obj = open.Find(refs[i]);
 			VARIANT_BOOL selected = VARIANT_FALSE;
-			if (ATL::CComQIPtr<ISketchSegment> segment(obj.p); segment)
+			if (const ATL::CComQIPtr<ISketchSegment> segment(obj.p); segment)
 				segment->Select4(VARIANT_TRUE, nullptr, &selected);
-			else if (ATL::CComQIPtr<ISketchPoint> point(obj.p); point)
+			else if (const ATL::CComQIPtr<ISketchPoint> point(obj.p); point)
 				point->Select4(VARIANT_TRUE, nullptr, &selected);
 			if (!selected)
 			{
@@ -687,7 +696,7 @@ namespace sld_mcp::service
 		if (grpc::Status status = ResolvePersistId(ext, onPersistId, obj); !status.ok())
 			return status;
 
-		if (ATL::CComQIPtr<IFace2> face(obj.p); face)
+		if (const ATL::CComQIPtr<IFace2> face(obj.p); face)
 		{
 			ATL::CComPtr<ISurface> surface;
 			VARIANT_BOOL planar = VARIANT_FALSE;
@@ -700,10 +709,10 @@ namespace sld_mcp::service
 			target.face = face;
 			return grpc::Status::OK;
 		}
-		if (ATL::CComQIPtr<IFeature> feature(obj.p); feature)
+		if (const ATL::CComQIPtr<IFeature> feature(obj.p); feature)
 		{
 			ATL::CComBSTR typeName;
-			HRESULT hr = feature->GetTypeName2(&typeName);
+			const HRESULT hr = feature->GetTypeName2(&typeName);
 			if (FAILED(hr))
 				return ComError("IFeature::GetTypeName2", hr);
 			if (typeName != L"RefPlane")
@@ -787,14 +796,14 @@ namespace sld_mcp::service
 		{
 			// Whether quadrant i's angle lies on the arc: its turn from the
 			// start, the arc's way round, is within the sweep.
-			double d = i * M_PI / 2 - from;
+			double d = (i * M_PI / 2) - from;
 			if (sweep < 0)
 				d = -d;
 			d = std::fmod(d, 2 * M_PI);
 			if (d < 0)
 				d += 2 * M_PI;
 			if (d <= std::abs(sweep) + 1e-12)
-				points.push_back(center + quadrants[i]);
+				points.emplace_back(center + quadrants[i]);
 		}
 		return points;
 	}
@@ -838,9 +847,9 @@ namespace sld_mcp::service
 		for (const auto& entity : entities)
 		{
 			VARIANT_BOOL selected = VARIANT_FALSE;
-			if (ATL::CComQIPtr<ISketchSegment> segment(entity.p); segment)
+			if (const ATL::CComQIPtr<ISketchSegment> segment(entity.p); segment)
 				segment->Select4(VARIANT_TRUE, nullptr, &selected);
-			else if (ATL::CComQIPtr<ISketchPoint> point(entity.p); point)
+			else if (const ATL::CComQIPtr<ISketchPoint> point(entity.p); point)
 				point->Select4(VARIANT_TRUE, nullptr, &selected);
 			any = any || selected;
 		}

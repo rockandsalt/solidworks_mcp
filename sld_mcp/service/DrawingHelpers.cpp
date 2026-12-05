@@ -1,6 +1,8 @@
 // DrawingHelpers.cpp : see DrawingHelpers.h.
 #include "pch.h"
 #include "DrawingHelpers.h"
+
+#include <utility>
 #include "Common.h"
 #include "AnnotationHelpers.h"
 
@@ -61,7 +63,7 @@ namespace sld_mcp::service
 				if (s.sheet && SUCCEEDED(s.sheet->GetViews(&views)))
 					for (const auto& disp : comvariant::ToDispatches(views))
 					{
-						ATL::CComQIPtr<IView> view(disp.p);
+						const ATL::CComQIPtr<IView> view(disp.p);
 						if (!view)
 							continue;
 						if (ViewType(view) == swDrawingSheet)
@@ -70,7 +72,7 @@ namespace sld_mcp::service
 								s.sheetView = view;
 						}
 						else
-							s.views.push_back(ATL::CComPtr<IView>(view));
+							s.views.emplace_back(view);
 					}
 				out.push_back(std::move(s));
 			}
@@ -87,18 +89,18 @@ namespace sld_mcp::service
 			std::vector<ATL::CComPtr<IView>> views;
 			for (const auto& disp : comvariant::ToDispatches(perSheet))
 			{
-				ATL::CComQIPtr<IView> view(disp.p);
+				const ATL::CComQIPtr<IView> view(disp.p);
 				if (!view)
 					continue;
 				if (ViewType(view) == swDrawingSheet && !sheetView)
 					sheetView = view;
 				else if (ViewType(view) != swDrawingSheet)
-					views.push_back(ATL::CComPtr<IView>(view));
+					views.emplace_back(view);
 			}
 			if (!sheetView)
 				continue;
 			ATL::CComPtr<ISheet> sheet;
-			std::string name = SUCCEEDED(sheetView->get_Sheet(&sheet)) && sheet ? SheetName(sheet) : ViewName(sheetView);
+			const std::string name = SUCCEEDED(sheetView->get_Sheet(&sheet)) && sheet ? SheetName(sheet) : ViewName(sheetView);
 			for (auto& s : out)
 				if (s.name == name)
 				{
@@ -118,8 +120,8 @@ namespace sld_mcp::service
 		ATL::CComVariant annotations;
 		if (view && SUCCEEDED(view->GetAnnotations(&annotations)))
 			for (const auto& disp : comvariant::ToDispatches(annotations))
-				if (ATL::CComQIPtr<IAnnotation> annotation(disp.p); annotation)
-					out.push_back(ATL::CComPtr<IAnnotation>(annotation));
+				if (const ATL::CComQIPtr<IAnnotation> annotation(disp.p); annotation)
+					out.emplace_back(annotation);
 		return out;
 	}
 
@@ -138,11 +140,11 @@ namespace sld_mcp::service
 		}
 
 		ATL::CComBSTR folderList;
-		HRESULT hr = swApp->GetUserPreferenceStringValue(foldersPref, &folderList);
+		const HRESULT hr = swApp->GetUserPreferenceStringValue(foldersPref, &folderList);
 		if (FAILED(hr))
 			return ComError("ISldWorks::GetUserPreferenceStringValue", hr);
 		std::vector<fs::path> folders;
-		std::wstring list = folderList.m_str ? folderList.m_str : L"";
+		const std::wstring list = folderList.m_str ? folderList.m_str : L"";
 		for (size_t start = 0; start <= list.size();)
 		{
 			const size_t end = std::min(list.find(L';', start), list.size());
@@ -169,7 +171,8 @@ namespace sld_mcp::service
 					available.push_back(ToUtf8(ATL::CComBSTR(it->path().stem().c_str())));
 		}
 
-		std::string folderNames, there;
+		std::string folderNames;
+		std::string there;
 		for (const fs::path& folder : folders)
 			folderNames += (folderNames.empty() ? "" : ", ") + ToUtf8(ATL::CComBSTR(folder.c_str()));
 		for (const std::string& file : available)
@@ -213,7 +216,7 @@ namespace sld_mcp::service
 	{
 		sheet.Release();
 		ATL::CComPtr<IDispatch> disp;
-		HRESULT hr = drawing->GetCurrentSheet(&disp);
+		const HRESULT hr = drawing->GetCurrentSheet(&disp);
 		if (FAILED(hr))
 			return ComError("IDrawingDoc::GetCurrentSheet", hr);
 		sheet = ATL::CComQIPtr<ISheet>(disp.p);
@@ -232,14 +235,16 @@ namespace sld_mcp::service
 		ATL::CComBSTR name;
 		sheet->GetName(&name);
 
-		const auto [numerator, denominator] = change.scale.value_or(std::make_pair(setup.scaleNumerator, setup.scaleDenominator));
+		const auto scale = change.scale.value_or(std::make_pair(setup.scaleNumerator, setup.scaleDenominator));
+		const double numerator = scale.first;
+		const double denominator = scale.second;
 		const bool firstAngle = change.firstAngle.value_or(setup.firstAngle);
 		// SetupSheet5 with another size and/or sheet format (empty = keep
 		// the sheet's), the scale and projection asked for, then read back.
 		auto apply = [&](long paper, double width, double height, const std::wstring& format,
 			const std::string& failure) -> grpc::Status {
 			VARIANT_BOOL ok = VARIANT_FALSE;
-			HRESULT hr = drawing->SetupSheet5(name, paper, format.empty() ? setup.templateType : swDwgTemplateCustom,
+			const HRESULT hr = drawing->SetupSheet5(name, paper, format.empty() ? setup.templateType : swDwgTemplateCustom,
 				numerator, denominator, firstAngle ? VARIANT_TRUE : VARIANT_FALSE,
 				format.empty() ? setup.format : ATL::CComBSTR(format.c_str()), width, height, setup.propertyView,
 				VARIANT_TRUE, &ok);
@@ -333,7 +338,7 @@ namespace sld_mcp::service
 		ATL::CComPtr<IDispatch> disp;
 		if (FAILED(drawing->GetCurrentSheet(&disp)) || !disp)
 			return {};
-		ATL::CComQIPtr<ISheet> sheet(disp.p);
+		const ATL::CComQIPtr<ISheet> sheet(disp.p);
 		return SheetName(sheet);
 	}
 
@@ -432,7 +437,7 @@ namespace sld_mcp::service
 			TrackerEscape& operator=(const TrackerEscape&) = delete;
 
 		private:
-			static void CALLBACK OnTimer(HWND, UINT, UINT_PTR, DWORD)
+			static void CALLBACK OnTimer(HWND /*unused*/, UINT /*unused*/, UINT_PTR /*unused*/, DWORD /*unused*/)
 			{
 				if (::GetCapture())
 					::PostThreadMessageW(::GetCurrentThreadId(), WM_KEYDOWN, VK_ESCAPE, 0);
@@ -460,7 +465,7 @@ namespace sld_mcp::service
 		// The silhouette's face; null if SolidWorks gives none.
 		ATL::CComPtr<IFace2> SilhouetteFace(ISilhouetteEdge* silhouette)
 		{
-			TrackerEscape escape;
+			const TrackerEscape escape;
 			ATL::CComPtr<IFace2> face;
 			if (FAILED(silhouette->GetFace(&face)))
 				face.Release();
@@ -476,9 +481,10 @@ namespace sld_mcp::service
 
 		SilhouetteEndPoints SilhouetteEnds(ISilhouetteEdge* silhouette)
 		{
-			TrackerEscape escape;
+			const TrackerEscape escape;
 			SilhouetteEndPoints out;
-			ATL::CComPtr<IMathPoint> start, end;
+			ATL::CComPtr<IMathPoint> start;
+			ATL::CComPtr<IMathPoint> end;
 			sld_mcp::v1::Vec3 p;
 			if (SUCCEEDED(silhouette->GetStartPoint(&start)) && MathPointCoordinates(start, &p))
 				out.start = p;
@@ -498,8 +504,8 @@ namespace sld_mcp::service
 			ATL::CComVariant components;
 			if (SUCCEEDED(view->GetVisibleComponents(&components)))
 				for (const auto& disp : comvariant::ToDispatches(components))
-					if (ATL::CComQIPtr<IComponent2> component(disp.p); component)
-						out.push_back(ATL::CComPtr<IComponent2>(component));
+					if (const ATL::CComQIPtr<IComponent2> component(disp.p); component)
+						out.emplace_back(component);
 		}
 		if (out.empty())
 			out.emplace_back();
@@ -541,7 +547,7 @@ namespace sld_mcp::service
 			item.componentPid = componentPid;
 			if (kind == sld_mcp::v1::VIEW_ENTITY_KIND_SILHOUETTE)
 			{
-				if (ATL::CComQIPtr<ISilhouetteEdge> silhouette(disp.p); silhouette)
+				if (const ATL::CComQIPtr<ISilhouetteEdge> silhouette(disp.p); silhouette)
 					if (const ATL::CComPtr<IFace2> face = SilhouetteFace(silhouette))
 						item.persistId = ids.Get(face);
 			}
@@ -553,8 +559,8 @@ namespace sld_mcp::service
 		return true;
 	}
 
-	ModelCounterparts::ModelCounterparts(const ViewModel& model, PersistIds& modelIds)
-		: m_model(model), m_ids(modelIds)
+	ModelCounterparts::ModelCounterparts(ViewModel model, PersistIds& modelIds)
+		: m_model(std::move(model)), m_ids(modelIds)
 	{
 	}
 
@@ -568,11 +574,11 @@ namespace sld_mcp::service
 		if (auto it = m_parts.find(key); it != m_parts.end())
 			return it->second.ext ? &it->second : nullptr;
 		Part& part = m_parts[key];
-		ATL::CComQIPtr<IAssemblyDoc> assembly(m_model.doc.p);
+		const ATL::CComQIPtr<IAssemblyDoc> assembly(m_model.doc.p);
 		ATL::CComPtr<IDispatch> docDisp;
 		if (assembly && SUCCEEDED(component->GetModelDoc2(&docDisp)) && docDisp)
-			if (ATL::CComQIPtr<IModelDoc2> doc(docDisp.p); doc)
-				if (ATL::CComPtr<IComponent2> own = AssemblyComponentOf(assembly, component))
+			if (const ATL::CComQIPtr<IModelDoc2> doc(docDisp.p); doc)
+				if (const ATL::CComPtr<IComponent2> own = AssemblyComponentOf(assembly, component))
 				{
 					doc->get_Extension(&part.ext);
 					part.own = own;
@@ -625,7 +631,7 @@ namespace sld_mcp::service
 	void ModelCounterparts::Lookup(const ViewEntityItem& item, sld_mcp::v1::ViewEntity* out)
 	{
 		ATL::CComPtr<IDispatch> drawn = item.obj;
-		if (ATL::CComQIPtr<ISilhouetteEdge> silhouette(item.obj.p); silhouette)
+		if (const ATL::CComQIPtr<ISilhouetteEdge> silhouette(item.obj.p); silhouette)
 		{
 			drawn.Release();
 			if (const ATL::CComPtr<IFace2> face = SilhouetteFace(silhouette))
@@ -636,15 +642,15 @@ namespace sld_mcp::service
 			return;
 		out->set_model_persist_id(m_ids.Get(model));
 		std::vector<ATL::CComPtr<IFace2>> faces;
-		if (ATL::CComQIPtr<IFace2> face(model.p); face)
-			faces.push_back(ATL::CComPtr<IFace2>(face));
-		else if (ATL::CComQIPtr<IEdge> edge(model.p); edge)
+		if (const ATL::CComQIPtr<IFace2> face(model.p); face)
+			faces.emplace_back(face);
+		else if (const ATL::CComQIPtr<IEdge> edge(model.p); edge)
 		{
 			ATL::CComVariant adjacent;
 			if (SUCCEEDED(edge->GetTwoAdjacentFaces2(&adjacent)))
 				for (const auto& disp : comvariant::ToDispatches(adjacent))
-					if (ATL::CComQIPtr<IFace2> f(disp.p); f)
-						faces.push_back(ATL::CComPtr<IFace2>(f));
+					if (const ATL::CComQIPtr<IFace2> f(disp.p); f)
+						faces.emplace_back(f);
 		}
 		std::set<std::string> features;
 		for (const auto& face : faces)
@@ -683,13 +689,13 @@ namespace sld_mcp::service
 			ATL::CComVariant edges;
 			if (SUCCEEDED(vertex->GetEdges(&edges)))
 				for (const auto& disp : comvariant::ToDispatches(edges))
-					if (ATL::CComQIPtr<IEdge> edge(disp.p); edge)
+					if (const ATL::CComQIPtr<IEdge> edge(disp.p); edge)
 						for (const bool start : { true, false })
 						{
 							ATL::CComPtr<IDispatch> endDisp;
 							if (FAILED(start ? edge->GetStartVertex(&endDisp) : edge->GetEndVertex(&endDisp)) || !endDisp)
 								continue;
-							ATL::CComQIPtr<IVertex> end(endDisp.p);
+							const ATL::CComQIPtr<IVertex> end(endDisp.p);
 							ATL::CComVariant endVar;
 							if (!end || FAILED(end->GetPoint(&endVar)))
 								continue;
@@ -716,14 +722,14 @@ namespace sld_mcp::service
 			switch (item.kind)
 			{
 			case sld_mcp::v1::VIEW_ENTITY_KIND_EDGE:
-				if (ATL::CComQIPtr<IEdge> edge(item.obj.p); edge)
+				if (const ATL::CComQIPtr<IEdge> edge(item.obj.p); edge)
 				{
 					InspectEdge(edge, ids, out->mutable_edge());
 					out->mutable_edge()->set_component_persist_id(item.componentPid);
 				}
 				break;
 			case sld_mcp::v1::VIEW_ENTITY_KIND_VERTEX:
-				if (ATL::CComQIPtr<IVertex> vertex(item.obj.p); vertex)
+				if (const ATL::CComQIPtr<IVertex> vertex(item.obj.p); vertex)
 				{
 					Eigen::Vector3d point;
 					if (ViewVertexPoint(vertex, viewPosition, point))
@@ -731,7 +737,7 @@ namespace sld_mcp::service
 				}
 				break;
 			case sld_mcp::v1::VIEW_ENTITY_KIND_SILHOUETTE:
-				if (ATL::CComQIPtr<ISilhouetteEdge> silhouette(item.obj.p); silhouette)
+				if (const ATL::CComQIPtr<ISilhouetteEdge> silhouette(item.obj.p); silhouette)
 				{
 					const SilhouetteEndPoints ends = SilhouetteEnds(silhouette);
 					if (ends.start)
@@ -795,17 +801,17 @@ namespace sld_mcp::service
 			ATL::CComPtr<IDispatch> disp;
 			if (type == swDrawingSectionView && SUCCEEDED(view->GetSection(&disp)) && disp)
 			{
-				if (ATL::CComQIPtr<IDrSection> section(disp.p); section)
+				if (const ATL::CComQIPtr<IDrSection> section(disp.p); section)
 					section->GetLabel(&label);
 			}
 			else if (type == swDrawingDetailView && SUCCEEDED(view->GetDetail(&disp)) && disp)
 			{
-				if (ATL::CComQIPtr<IDetailCircle> detail(disp.p); detail)
+				if (const ATL::CComQIPtr<IDetailCircle> detail(disp.p); detail)
 					detail->GetLabel(&label);
 			}
 			else if (type == swDrawingAuxiliaryView && SUCCEEDED(view->GetProjectionArrow(&disp)) && disp)
 			{
-				if (ATL::CComQIPtr<IProjectionArrow> arrow(disp.p); arrow)
+				if (const ATL::CComQIPtr<IProjectionArrow> arrow(disp.p); arrow)
 					arrow->GetLabel(&label);
 			}
 			info->set_label(ToUtf8(label));
@@ -821,11 +827,13 @@ namespace sld_mcp::service
 				return;
 			for (const auto& line : comvariant::ToDispatches(lines))
 			{
-				ATL::CComQIPtr<IBreakLine> breakLine(line.p);
+				const ATL::CComQIPtr<IBreakLine> breakLine(line.p);
 				if (!breakLine)
 					continue;
-				long orientation = 0, style = 0;
-				double first = 0.0, second = 0.0;
+				long orientation = 0;
+				long style = 0;
+				double first = 0.0;
+				double second = 0.0;
 				breakLine->get_Orientation(&orientation);
 				breakLine->get_Style(&style);
 				breakLine->GetPosition(0, &first);
@@ -880,7 +888,8 @@ namespace sld_mcp::service
 			if (SUCCEEDED(view->GetOutline(&outline)))
 				if (const std::vector<double> o = comvariant::ToDoubles(outline); o.size() >= 4)
 				{
-					const double lo[3] = { o[0], o[1], 0.0 }, hi[3] = { o[2], o[3], 0.0 };
+					const double lo[3] = { o[0], o[1], 0.0 };
+					const double hi[3] = { o[2], o[3], 0.0 };
 					SetVec3(info->mutable_outline()->mutable_min(), lo);
 					SetVec3(info->mutable_outline()->mutable_max(), hi);
 				}
@@ -899,7 +908,7 @@ namespace sld_mcp::service
 			info->set_display_mode(static_cast<int32_t>(ViewDisplayMode(view)));
 			ATL::CComPtr<IDispatch> baseDisp;
 			if (SUCCEEDED(view->GetBaseView(&baseDisp)) && baseDisp)
-				if (ATL::CComQIPtr<IView> base(baseDisp.p); base)
+				if (const ATL::CComQIPtr<IView> base(baseDisp.p); base)
 					info->set_base_view(ViewName(base));
 			DescribeViewTransform(view, math, info);
 			DescribeViewShape(view, viewPosition, info);
@@ -1038,10 +1047,12 @@ namespace sld_mcp::service
 		// listing hands out new objects: their end points tell them apart.
 		bool SameSilhouetteEnds(IDispatch* a, IDispatch* b)
 		{
-			ATL::CComQIPtr<ISilhouetteEdge> first(a), second(b);
+			const ATL::CComQIPtr<ISilhouetteEdge> first(a);
+			const ATL::CComQIPtr<ISilhouetteEdge> second(b);
 			if (!first || !second)
 				return false;
-			const SilhouetteEndPoints p = SilhouetteEnds(first), q = SilhouetteEnds(second);
+			const SilhouetteEndPoints p = SilhouetteEnds(first);
+			const SilhouetteEndPoints q = SilhouetteEnds(second);
 			if (!p.start || !p.end || !q.start || !q.end)
 				return false;
 			const auto same = [](const sld_mcp::v1::Vec3& u, const sld_mcp::v1::Vec3& v) {
@@ -1088,7 +1099,7 @@ namespace sld_mcp::service
 		{
 			SelectedKey key;
 			key.entity = obj;
-			if (ATL::CComQIPtr<ISilhouetteEdge> silhouette(obj); silhouette)
+			if (const ATL::CComQIPtr<ISilhouetteEdge> silhouette(obj); silhouette)
 			{
 				key.kind = sld_mcp::v1::VIEW_ENTITY_KIND_SILHOUETTE;
 				if (const ATL::CComPtr<IFace2> face = SilhouetteFace(silhouette))
@@ -1210,7 +1221,7 @@ namespace sld_mcp::service
 		VARIANT_BOOL selected = VARIANT_FALSE;
 		if (SUCCEEDED(view->SelectEntity(item.obj, VARIANT_TRUE, &selected)) && selected)
 			return true;
-		if (ATL::CComQIPtr<ISilhouetteEdge> silhouette(item.obj.p); silhouette)
+		if (const ATL::CComQIPtr<ISilhouetteEdge> silhouette(item.obj.p); silhouette)
 		{
 			selected = VARIANT_FALSE;
 			return SUCCEEDED(silhouette->Select2(VARIANT_TRUE, nullptr, &selected)) && selected;
@@ -1235,12 +1246,12 @@ namespace sld_mcp::service
 			data->put_Z(0.0);
 		}
 		VARIANT_BOOL selected = VARIANT_FALSE;
-		if (ATL::CComQIPtr<ISilhouetteEdge> silhouette(item.obj.p); silhouette)
+		if (const ATL::CComQIPtr<ISilhouetteEdge> silhouette(item.obj.p); silhouette)
 		{
-			TrackerEscape escape;
+			const TrackerEscape escape;
 			silhouette->Select2(VARIANT_TRUE, data, &selected);
 		}
-		else if (ATL::CComQIPtr<IEntity> entity(item.obj.p); entity)
+		else if (const ATL::CComQIPtr<IEntity> entity(item.obj.p); entity)
 			entity->Select4(VARIANT_TRUE, data, &selected);
 		return selected != VARIANT_FALSE;
 	}
@@ -1341,7 +1352,7 @@ namespace sld_mcp::service
 		if (!annotation || FAILED(annotation->GetType(&type)) || type != swTableAnnotation ||
 			FAILED(annotation->GetSpecificAnnotation(&specific)) || !specific)
 			return {};
-		ATL::CComQIPtr<ITableAnnotation> table(specific.p);
+		const ATL::CComQIPtr<ITableAnnotation> table(specific.p);
 		return ATL::CComPtr<ITableAnnotation>(table);
 	}
 
@@ -1378,7 +1389,7 @@ namespace sld_mcp::service
 		// titles, seen 2026-11-01), which `rows` leaves out.
 		if (SUCCEEDED(table->GetHeaderCount(&value)))
 			info->set_header_rows(static_cast<int32_t>(std::max(0L, value - titleRows)));
-		if (ATL::CComQIPtr<IRevisionTableAnnotation> revisions(table); revisions)
+		if (const ATL::CComQIPtr<IRevisionTableAnnotation> revisions(table); revisions)
 		{
 			ATL::CComBSTR current;
 			if (SUCCEEDED(revisions->get_CurrentRevision(&current)))
@@ -1392,10 +1403,11 @@ namespace sld_mcp::service
 			info->set_title_height(height);
 		}
 
-		long rows = 0, columns = 0;
+		long rows = 0;
+		long columns = 0;
 		table->get_TotalRowCount(&rows);
 		table->get_TotalColumnCount(&columns);
-		ATL::CComQIPtr<IBomTableAnnotation> bom(table);
+		const ATL::CComQIPtr<IBomTableAnnotation> bom(table);
 		for (long c = 0; c < columns; ++c)
 		{
 			double width = 0.0;
@@ -1405,7 +1417,8 @@ namespace sld_mcp::service
 			table->get_ColumnHidden(c, &flag);
 			info->add_column_hidden(flag != VARIANT_FALSE);
 			ATL::CComVariant propertyData;
-			long status = 0, type = 0;
+			long status = 0;
+			long type = 0;
 			if (FAILED(table->GetColumnType3(c, VARIANT_TRUE, &propertyData, &status, &type)))
 				type = 0;
 			info->add_column_types(static_cast<int32_t>(type));
@@ -1424,14 +1437,16 @@ namespace sld_mcp::service
 				long type = 0;
 				if (SUCCEEDED(feature->get_TableType(&type)))
 					info->set_bom_type(static_cast<int32_t>(type));
-				ATL::CComBSTR model, featureName;
+				ATL::CComBSTR model;
+				ATL::CComBSTR featureName;
 				if (SUCCEEDED(feature->GetReferencedModelName(&model)))
 					info->set_bom_model_file(ToUtf8(model));
 				if (SUCCEEDED(feature->get_Name(&featureName)))
 					info->set_bom_feature(ToUtf8(featureName));
 				// The configuration listed: the first of the BOM's (a BOM can
 				// list several, one quantity column each).
-				ATL::CComVariant visible, names;
+				ATL::CComVariant visible;
+				ATL::CComVariant names;
 				if (SUCCEEDED(feature->GetConfigurations(VARIANT_TRUE, &visible, &names)))
 					if (const std::vector<ATL::CComBSTR> list = comvariant::ToBstrs(names); !list.empty())
 						configuration = list[0];
@@ -1463,7 +1478,7 @@ namespace sld_mcp::service
 			ATL::CComVariant components;
 			if (bom && r - titleRows >= info->header_rows() && SUCCEEDED(bom->GetComponents2(r, configuration, &components)))
 				for (const auto& disp : comvariant::ToDispatches(components))
-					if (ATL::CComQIPtr<IComponent2> component(disp.p); component)
+					if (const ATL::CComQIPtr<IComponent2> component(disp.p); component)
 					{
 						ATL::CComBSTR name;
 						if (SUCCEEDED(component->get_Name2(&name)))
@@ -1483,7 +1498,7 @@ namespace sld_mcp::service
 					if (std::any_of(seen.begin(), seen.end(), [&](const ATL::CComPtr<IUnknown>& s) {
 						return SameObject(s, table); }))
 						continue;
-					seen.push_back(ATL::CComPtr<IUnknown>(table));
+					seen.emplace_back(table);
 					out.push_back(table);
 				}
 		};
@@ -1507,15 +1522,17 @@ namespace sld_mcp::service
 			return;
 		for (const auto& disp : comvariant::ToDispatches(segments))
 		{
-			ATL::CComQIPtr<ISketchSegment> segment(disp.p);
+			const ATL::CComQIPtr<ISketchSegment> segment(disp.p);
 			long type = -1;
-			ATL::CComQIPtr<ISketchLine> line(disp.p);
+			const ATL::CComQIPtr<ISketchLine> line(disp.p);
 			if (!segment || !line || FAILED(segment->GetType(&type)) || type != swSketchLINE)
 				continue;
-			ATL::CComPtr<IDispatch> startDisp, endDisp;
+			ATL::CComPtr<IDispatch> startDisp;
+			ATL::CComPtr<IDispatch> endDisp;
 			line->GetStartPoint2(&startDisp);
 			line->GetEndPoint2(&endDisp);
-			ATL::CComQIPtr<ISketchPoint> start(startDisp.p), end(endDisp.p);
+			const ATL::CComQIPtr<ISketchPoint> start(startDisp.p);
+			const ATL::CComQIPtr<ISketchPoint> end(endDisp.p);
 			if (!start || !end)
 				continue;
 			double p[6] = {};

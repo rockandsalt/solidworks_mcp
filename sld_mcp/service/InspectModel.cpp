@@ -17,7 +17,7 @@ namespace
 	{
 		for (const auto& disp : comvariant::ToDispatches(features))
 		{
-			ATL::CComQIPtr<IFeature> feature(disp.p);
+			const ATL::CComQIPtr<IFeature> feature(disp.p);
 			if (feature)
 				*out->Add() = FeatureName(feature);
 		}
@@ -155,7 +155,7 @@ namespace
 		sld_mcp::v1::InspectModelResponse* response)
 	{
 		ATL::CComPtr<IFeature> feature;
-		HRESULT hr = doc->IFirstFeature(&feature);
+		const HRESULT hr = doc->IFirstFeature(&feature);
 		if (FAILED(hr))
 			return ComError("IModelDoc2::IFirstFeature", hr);
 		return InspectFeatureList(control, feature, ids, {}, skipAssemblyItems, ext, response);
@@ -193,7 +193,7 @@ namespace sld_mcp::service
 			if (m.size() >= 5)
 			{
 				sld_mcp::v1::MassProperties* props = info->mutable_mass();
-				SetVec3(props->mutable_center_of_mass(), &m[0]);
+				SetVec3(props->mutable_center_of_mass(), m.data());
 				props->set_volume(m[3]);
 				props->set_surface_area(m[4]);
 			}
@@ -250,7 +250,8 @@ namespace sld_mcp::service
 		// gives one normal per vertex, in the same order.
 		if (identity != PLANE_TYPE)
 		{
-			ATL::CComVariant triangles, norms;
+			ATL::CComVariant triangles;
+			ATL::CComVariant norms;
 			if (SUCCEEDED(face->GetTessTriangles(VARIANT_TRUE, &triangles)) &&
 				SUCCEEDED(face->GetTessNorms(&norms)))
 			{
@@ -258,7 +259,7 @@ namespace sld_mcp::service
 				std::vector<double> n = comvariant::ToDoubles(norms);
 				if (t.size() >= 3 && n.size() >= 3)
 				{
-					const double len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+					const double len = std::sqrt((n[0] * n[0]) + (n[1] * n[1]) + (n[2] * n[2]));
 					if (std::isfinite(len) && len > 0.0)
 					{
 						for (int i = 0; i < 3; ++i)
@@ -292,7 +293,7 @@ namespace sld_mcp::service
 		case CYLINDER_TYPE: // [origin, axis, radius]
 			if (SUCCEEDED(surface->get_CylinderParams(&params)) && (p = comvariant::ToDoubles(params)).size() >= 7)
 			{
-				SetVec3(info->mutable_origin(), &p[0]);
+				SetVec3(info->mutable_origin(), p.data());
 				SetVec3(info->mutable_axis(), &p[3]);
 				info->set_radius(p[6]);
 			}
@@ -300,7 +301,7 @@ namespace sld_mcp::service
 		case CONE_TYPE: // [origin, axis, radius, half angle]
 			if (SUCCEEDED(surface->get_ConeParams(&params)) && (p = comvariant::ToDoubles(params)).size() >= 8)
 			{
-				SetVec3(info->mutable_origin(), &p[0]);
+				SetVec3(info->mutable_origin(), p.data());
 				SetVec3(info->mutable_axis(), &p[3]);
 				info->set_radius(p[6]);
 				info->set_half_angle(p[7]);
@@ -309,14 +310,14 @@ namespace sld_mcp::service
 		case SPHERE_TYPE: // [center, radius]
 			if (SUCCEEDED(surface->get_SphereParams(&params)) && (p = comvariant::ToDoubles(params)).size() >= 4)
 			{
-				SetVec3(info->mutable_origin(), &p[0]);
+				SetVec3(info->mutable_origin(), p.data());
 				info->set_radius(p[3]);
 			}
 			break;
 		case TORUS_TYPE: // [center, axis, major radius, minor radius]
 			if (SUCCEEDED(surface->get_TorusParams(&params)) && (p = comvariant::ToDoubles(params)).size() >= 8)
 			{
-				SetVec3(info->mutable_origin(), &p[0]);
+				SetVec3(info->mutable_origin(), p.data());
 				SetVec3(info->mutable_axis(), &p[3]);
 				info->set_radius(p[6]);
 				info->set_minor_radius(p[7]);
@@ -325,9 +326,11 @@ namespace sld_mcp::service
 		case SREV_TYPE: // [axis point, axis direction, ...]; the profile is a spline in IGES imports
 			if (SUCCEEDED(surface->GetRevsurfParams(&params)) && (p = comvariant::ToDoubles(params)).size() >= 6)
 			{
-				SetVec3(info->mutable_origin(), &p[0]);
+				SetVec3(info->mutable_origin(), p.data());
 				SetVec3(info->mutable_axis(), &p[3]);
 			}
+			break;
+		default:
 			break;
 		}
 	}
@@ -346,15 +349,13 @@ namespace
 		// once the cap is reached.
 		bool AddAll(const VARIANT& array)
 		{
-			for (const auto& disp : comvariant::ToDispatches(array))
-				if (!Add(disp))
-					return false;
-			return true;
+			const auto all = comvariant::ToDispatches(array);
+			return std::all_of(all.begin(), all.end(), [&](const auto& disp) { return Add(disp); });
 		}
 
 		bool Add(IUnknown* obj)
 		{
-			ATL::CComQIPtr<T> entity(obj);
+			const ATL::CComQIPtr<T> entity(obj);
 			ATL::CComPtr<IUnknown> identity;
 			if (!entity || FAILED(entity->QueryInterface(IID_PPV_ARGS(&identity))))
 				return true;
@@ -370,8 +371,8 @@ namespace
 			return true;
 		}
 
-		const std::vector<ATL::CComPtr<T>>& Items() const { return m_items; }
-		bool Truncated() const { return m_truncated; }
+		[[nodiscard]] const std::vector<ATL::CComPtr<T>>& Items() const { return m_items; }
+		[[nodiscard]] bool Truncated() const { return m_truncated; }
 
 	private:
 		std::vector<ATL::CComPtr<T>> m_items;
@@ -405,7 +406,7 @@ namespace
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 				"in an assembly, narrow by a component id rather than a feature name (feature names "
 				"repeat across components)");
-		ATL::CComQIPtr<IAssemblyDoc> assembly(doc);
+		const ATL::CComQIPtr<IAssemblyDoc> assembly(doc);
 		if (!assembly)
 			return grpc::Status(grpc::StatusCode::INTERNAL, "active assembly has no IAssemblyDoc interface");
 		const bool wantGeometry = request.include_faces() || request.include_edges();
@@ -445,7 +446,7 @@ namespace
 		{
 			if (grpc::Status status = ResolvePersistId(ext, request.scope_persist_id(), scope); !status.ok())
 				return status;
-			if (ATL::CComQIPtr<IComponent2> component(scope.p); component)
+			if (const ATL::CComQIPtr<IComponent2> component(scope.p); component)
 			{
 				scopeComponent = component;
 				scope.Release();
@@ -457,7 +458,7 @@ namespace
 			if (scopeComponent)
 			{
 				ATL::CComPtr<IFeature> first;
-				HRESULT hr = scopeComponent->FirstFeature(&first);
+				const HRESULT hr = scopeComponent->FirstFeature(&first);
 				if (FAILED(hr))
 					return ComError("IComponent2::FirstFeature", hr);
 				const std::string pid = components.Add(scopeComponent);
@@ -552,17 +553,17 @@ namespace
 
 		if (scope)
 		{
-			if (ATL::CComQIPtr<IBody2> body(scope.p); body)
+			if (const ATL::CComQIPtr<IBody2> body(scope.p); body)
 				addBody(body);
-			else if (ATL::CComQIPtr<IFace2> face(scope.p); face)
+			else if (const ATL::CComQIPtr<IFace2> face(scope.p); face)
 				addFace(face);
-			else if (ATL::CComQIPtr<IFeature> feature(scope.p); feature)
+			else if (const ATL::CComQIPtr<IFeature> feature(scope.p); feature)
 			{
 				ATL::CComVariant array;
 				if (SUCCEEDED(feature->GetFaces(&array)))
 					for (const auto& disp : comvariant::ToDispatches(array))
-						if (ATL::CComQIPtr<IFace2> face(disp.p); face)
-							addFace(face);
+						if (const ATL::CComQIPtr<IFace2> featureFace(disp.p); featureFace)
+							addFace(featureFace);
 			}
 			else
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
@@ -636,7 +637,7 @@ grpc::Status SolidWorksService::InspectModel(grpc::ServerContext* context,
 			return InspectAssembly(control, doc, ext, ids, math, *request, response);
 		}
 		response->mutable_document()->set_type(sld_mcp::v1::DOCUMENT_TYPE_PART);
-		ATL::CComQIPtr<IPartDoc> part(doc.p);
+		const ATL::CComQIPtr<IPartDoc> part(doc.p);
 		if (!part)
 			return grpc::Status(grpc::StatusCode::INTERNAL, "active part has no IPartDoc interface");
 
@@ -654,7 +655,7 @@ grpc::Status SolidWorksService::InspectModel(grpc::ServerContext* context,
 			if (FAILED(hr))
 				return ComError("IPartDoc::GetBodies2", hr);
 			for (const auto& disp : comvariant::ToDispatches(all))
-				if (ATL::CComQIPtr<IBody2> body(disp.p); body)
+				if (const ATL::CComQIPtr<IBody2> body(disp.p); body)
 					bodies.push_back(body);
 		}
 		if (request->include_bodies())
@@ -685,7 +686,7 @@ grpc::Status SolidWorksService::InspectModel(grpc::ServerContext* context,
 				return;
 			for (const auto& disp : comvariant::ToDispatches(array))
 			{
-				ATL::CComQIPtr<IFace2> face(disp.p);
+				const ATL::CComQIPtr<IFace2> face(disp.p);
 				if (!face)
 					continue;
 				if (request->include_faces())
@@ -712,11 +713,11 @@ grpc::Status SolidWorksService::InspectModel(grpc::ServerContext* context,
 			ATL::CComPtr<IDispatch> scope;
 			if (grpc::Status status = ResolvePersistId(ext, request->scope_persist_id(), scope); !status.ok())
 				return status;
-			if (ATL::CComQIPtr<IBody2> body(scope.p); body)
+			if (const ATL::CComQIPtr<IBody2> body(scope.p); body)
 				addBody(body);
-			else if (ATL::CComQIPtr<IFeature> feature(scope.p); feature)
+			else if (const ATL::CComQIPtr<IFeature> feature(scope.p); feature)
 				addFeature(feature);
-			else if (ATL::CComQIPtr<IFace2> face(scope.p); face)
+			else if (const ATL::CComQIPtr<IFace2> face(scope.p); face)
 			{
 				if (request->include_faces())
 					faces.Add(face);

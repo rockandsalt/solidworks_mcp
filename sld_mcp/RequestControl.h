@@ -12,7 +12,7 @@ namespace sld_mcp::service
 	class RequestCancelled final : public std::exception
 	{
 	public:
-		const char* what() const noexcept override { return "request cancelled or deadline expired"; }
+		[[nodiscard]] const char* what() const noexcept override { return "request cancelled or deadline expired"; }
 	};
 
 	class RequestControl
@@ -22,7 +22,7 @@ namespace sld_mcp::service
 			: m_cancelled(std::move(cancelled)), m_policy(policy) {}
 
 		// Always used for admission, including commands that must finish once started.
-		bool IsCancelled() const { return m_cancelled(); }
+		[[nodiscard]] bool IsCancelled() const { return m_cancelled(); }
 
 		// Only inspections may unwind at a checkpoint. Editing commands keep their
 		// lock and existing cleanup semantics until the complete operation returns.

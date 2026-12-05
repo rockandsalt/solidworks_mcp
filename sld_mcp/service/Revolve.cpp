@@ -22,7 +22,7 @@ namespace
 			return lines;
 		for (const auto& disp : comvariant::ToDispatches(segments))
 		{
-			ATL::CComQIPtr<ISketchSegment> segment(disp.p);
+			const ATL::CComQIPtr<ISketchSegment> segment(disp.p);
 			long type = -1;
 			VARIANT_BOOL construction = VARIANT_FALSE;
 			if (segment && SUCCEEDED(segment->GetType(&type)) && type == swSketchLINE &&
@@ -45,7 +45,7 @@ namespace
 		{
 		case Pick::SketchSegment:
 		{
-			ATL::CComQIPtr<ISketchSegment> segment(pick.obj.p);
+			const ATL::CComQIPtr<ISketchSegment> segment(pick.obj.p);
 			long type = -1;
 			if (!segment || FAILED(segment->GetType(&type)) || type != swSketchLINE)
 				return notAnAxis("isn't a line");
@@ -53,7 +53,7 @@ namespace
 		}
 		case Pick::Entity:
 		{
-			ATL::CComQIPtr<IEdge> edge(pick.obj.p);
+			const ATL::CComQIPtr<IEdge> edge(pick.obj.p);
 			if (!edge)
 				return notAnAxis("isn't an edge");
 			ATL::CComPtr<ICurve> curve;
@@ -64,7 +64,7 @@ namespace
 		}
 		case Pick::Feature:
 		{
-			ATL::CComQIPtr<IFeature> feature(pick.obj.p);
+			const ATL::CComQIPtr<IFeature> feature(pick.obj.p);
 			if (!feature || FeatureTypeName(feature) != "RefAxis")
 				return notAnAxis("isn't a reference axis");
 			return grpc::Status::OK;
@@ -82,12 +82,12 @@ grpc::Status SolidWorksService::RevolveSketch(grpc::ServerContext* context,
 	// Validate before touching SolidWorks.
 	const bool cut = request->cut();
 	const double angle = request->angle();
-	if (!(std::isfinite(angle) && angle > 0.0 && angle <= 2 * M_PI + 1e-9))
+	if (!std::isfinite(angle) || angle <= 0.0 || angle > (2 * M_PI) + 1e-9)
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "angle must be more than 0 and at most 360 degrees");
-	const bool fullTurn = angle >= 2 * M_PI - 1e-9;
+	const bool fullTurn = angle >= (2 * M_PI) - 1e-9;
 
 	return m_executor.Execute(context, "RevolveSketch", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -158,13 +158,13 @@ grpc::Status SolidWorksService::RevolveSketch(grpc::ServerContext* context,
 		// selected axis (kAxisMark).
 		ATL::CComPtr<IFeature> revolve;
 		grpc::Status selectStatus;
-		auto create = [&](VARIANT_BOOL dir) -> HRESULT {
+		auto create = [&](VARIANT_BOOL reverseDir) -> HRESULT {
 			revolve.Release();
 			selectStatus = axis.Select(doc, ext);
 			if (!selectStatus.ok())
 				return S_OK;
 			VARIANT_BOOL selected = VARIANT_FALSE;
-			HRESULT selectHr = sketch->Select2(VARIANT_TRUE, 0, &selected);
+			const HRESULT selectHr = sketch->Select2(VARIANT_TRUE, 0, &selected);
 			if (FAILED(selectHr))
 				return selectHr;
 			if (!selected)
@@ -177,7 +177,7 @@ grpc::Status SolidWorksService::RevolveSketch(grpc::ServerContext* context,
 				VARIANT_TRUE,      // IsSolid
 				VARIANT_FALSE,     // IsThin
 				cut ? VARIANT_TRUE : VARIANT_FALSE, // IsCut
-				dir,               // ReverseDir
+				reverseDir,        // ReverseDir
 				VARIANT_FALSE,     // BothDirectionUpToSameEntity
 				endCondition,      // Dir1Type
 				swEndCondBlind,    // Dir2Type (unused, single direction)

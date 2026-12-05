@@ -25,7 +25,7 @@ namespace
 	{
 		if (pick.kind == Pick::Entity)
 		{
-			ATL::CComQIPtr<IFace2> face(pick.obj.p);
+			const ATL::CComQIPtr<IFace2> face(pick.obj.p);
 			ATL::CComPtr<ISurface> surface;
 			VARIANT_BOOL planar = VARIANT_FALSE;
 			if (face && SUCCEEDED(face->IGetSurface(&surface)) && surface && SUCCEEDED(surface->IsPlane(&planar)) &&
@@ -37,7 +37,7 @@ namespace
 		}
 		if (pick.kind == Pick::Feature)
 		{
-			ATL::CComQIPtr<IFeature> feature(pick.obj.p);
+			const ATL::CComQIPtr<IFeature> feature(pick.obj.p);
 			if (feature && FeatureTypeName(feature) == "RefPlane")
 				return grpc::Status::OK;
 		}
@@ -64,7 +64,7 @@ grpc::Status SolidWorksService::MirrorFeatures(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "give the plane to mirror about");
 
 	return m_executor.Execute(context, "MirrorFeatures", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -151,7 +151,7 @@ grpc::Status SolidWorksService::MirrorSketchEntities(grpc::ServerContext* contex
 	auto where = [](int i) { return "entity " + std::to_string(i + 1); };
 
 	return m_executor.Execute(context, "MirrorSketchEntities", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		if (grpc::Status status = GetEditablePart(swApp, doc); !status.ok())
 			return status;
@@ -187,7 +187,7 @@ grpc::Status SolidWorksService::MirrorSketchEntities(grpc::ServerContext* contex
 		{
 			SketchItems items;
 			items.Load(sketch);
-			ATL::CComQIPtr<ISketchSegment> axis(items.Find(request->axis()).p);
+			const ATL::CComQIPtr<ISketchSegment> axis(items.Find(request->axis()).p);
 			long axisType = -1;
 			if (request->axis().point() || !axis || FAILED(axis->GetType(&axisType)) || axisType != swSketchLINE)
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
@@ -223,7 +223,7 @@ grpc::Status SolidWorksService::MirrorSketchEntities(grpc::ServerContext* contex
 			return status;
 
 		std::set<SketchItemKey> added;
-		const grpc::Status failure = [&]() -> grpc::Status {
+		grpc::Status failure = [&]() -> grpc::Status {
 			SketchItems open;
 			open.Load(openSketch);
 			const std::set<SketchItemKey> before = SketchKeys(open);

@@ -26,7 +26,7 @@ namespace
 
 	// A view's annotations of one swAnnotationType_e, each with the persist
 	// ids of what it's attached to (silhouettes have none).
-	struct AttachedAnnotation
+	struct AttachedAnnotation // NOLINT(bugprone-exception-escape): MSVC's std::set/map move allocates; only bad_alloc
 	{
 		ATL::CComPtr<IAnnotation> annotation;
 		std::set<std::string> on;
@@ -113,7 +113,7 @@ namespace
 			marked.insert(mark.on.begin(), mark.on.end());
 		const VARIANT_BOOL slots = (types & swAutoInsertCenterMarkType_Slots) ? VARIANT_TRUE : VARIANT_FALSE;
 		VARIANT_BOOL ok = VARIANT_FALSE;
-		HRESULT hr = ctx.view->AutoInsertCenterMarks2(types, 0, slots, slots, VARIANT_TRUE, kAutoMarkSize, kAutoMarkGap,
+		const HRESULT hr = ctx.view->AutoInsertCenterMarks2(types, 0, slots, slots, VARIANT_TRUE, kAutoMarkSize, kAutoMarkGap,
 			VARIANT_FALSE, VARIANT_FALSE, 0.0, &ok);
 		if (FAILED(hr))
 			return ComError("IView::AutoInsertCenterMarks2", hr);
@@ -138,7 +138,7 @@ namespace
 
 	grpc::Status InsertMark(IDrawingDoc* drawing, long style, ATL::CComPtr<ICenterMark>& mark)
 	{
-		HRESULT hr = drawing->InsertCenterMark3(style, VARIANT_FALSE, VARIANT_FALSE, &mark);
+		const HRESULT hr = drawing->InsertCenterMark3(style, VARIANT_FALSE, VARIANT_FALSE, &mark);
 		if (FAILED(hr))
 			return ComError("IDrawingDoc::InsertCenterMark3", hr);
 		if (!mark)
@@ -195,7 +195,7 @@ namespace
 				if (!select(items[i]))
 					return fail(grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "SolidWorks wouldn't select circle " + std::to_string(i + 1)));
 				ATL::CComPtr<ICenterMark> mark;
-				if (grpc::Status status = InsertMark(drawing, style, mark); !status.ok())
+				if (const grpc::Status status = InsertMark(drawing, style, mark); !status.ok())
 					return fail(status);
 				ATL::CComPtr<IAnnotation> annotation;
 				if (FAILED(mark->GetAnnotation(&annotation)) || !annotation)
@@ -225,13 +225,14 @@ namespace
 			if (!select(items[i]))
 				return fail(grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "SolidWorks wouldn't select circle " + std::to_string(i + 1)));
 		ATL::CComPtr<ICenterMark> mark;
-		if (grpc::Status status = InsertMark(drawing, style, mark); !status.ok())
+		if (const grpc::Status status = InsertMark(drawing, style, mark); !status.ok())
 			return fail(status);
 		doc->ClearSelection2(VARIANT_TRUE);
 		// Circles that don't suit the group come back as single marks
 		// (circular over three in a row, seen 2026-11-01).
 		// A circular group counts the mark at the bolt circle's center too.
-		long nowStyle = 0, count = 0;
+		long nowStyle = 0;
+		long count = 0;
 		mark->get_Style(&nowStyle);
 		mark->get_GroupCount(&count);
 		const long expected = r.circles_size() + (style == swCenterMark_CircularGroup ? 1 : 0);
@@ -244,6 +245,7 @@ namespace
 			return fail(grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "SolidWorks gave the center mark no annotation"));
 		added.push_back(annotation);
 		std::vector<std::string> names;
+		names.reserve(replaced.size());
 		for (const auto& old : replaced)
 			names.push_back(AnnotationName(old));
 		if (!replaced.empty() && !DeleteAnnotations(doc, ext, replaced))
@@ -271,7 +273,7 @@ grpc::Status SolidWorksService::AddCenterMarks(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "give circles, or the kinds to mark throughout the view");
 
 	return m_executor.Execute(context, "AddCenterMarks", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		ATL::CComQIPtr<IDrawingDoc> drawing;
 		if (grpc::Status status = GetActiveDrawing(swApp, doc, drawing); !status.ok())
@@ -324,7 +326,7 @@ grpc::Status SolidWorksService::AddCenterlines(grpc::ServerContext* context,
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "centerline " + std::to_string(i + 1) + " goes between 2 entities");
 
 	return m_executor.Execute(context, "AddCenterlines", ExecutionPolicy::CompleteOperation,
-		[&](RequestControl& control, ISldWorks* swApp) -> grpc::Status {
+		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
 		ATL::CComPtr<IModelDoc2> doc;
 		ATL::CComQIPtr<IDrawingDoc> drawing;
 		if (grpc::Status status = GetActiveDrawing(swApp, doc, drawing); !status.ok())
@@ -368,7 +370,7 @@ grpc::Status SolidWorksService::AddCenterlines(grpc::ServerContext* context,
 				if (!SelectDrawingView(doc, ext, request->view_name()))
 					return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "SolidWorks wouldn't select " + request->view_name());
 				ATL::CComPtr<ICenterLine> line;
-				HRESULT hr = drawing->InsertCenterLine2(&line);
+				const HRESULT hr = drawing->InsertCenterLine2(&line);
 				doc->ClearSelection2(VARIANT_TRUE);
 				if (FAILED(hr))
 					return ComError("IDrawingDoc::InsertCenterLine2", hr);
@@ -379,9 +381,10 @@ grpc::Status SolidWorksService::AddCenterlines(grpc::ServerContext* context,
 				for (int i = 0; i < request->pairs_size(); ++i)
 				{
 					const std::string which = "centerline " + std::to_string(i + 1);
-					ViewEntityItem a, b;
+					ViewEntityItem a;
+					ViewEntityItem b;
 					for (auto [ref, item] : { std::make_pair(&request->pairs(i).entities(0), &a), std::make_pair(&request->pairs(i).entities(1), &b) })
-						if (grpc::Status status = ResolveDrawingRef(ctx, *ref, which, *item); !status.ok())
+						if (const grpc::Status status = ResolveDrawingRef(ctx, *ref, which, *item); !status.ok())
 							return fail(status);
 					// (A silhouette has no persist id of its own to compare.)
 					if (a.kind == sld_mcp::v1::VIEW_ENTITY_KIND_EDGE && b.kind == sld_mcp::v1::VIEW_ENTITY_KIND_EDGE &&
@@ -395,7 +398,7 @@ grpc::Status SolidWorksService::AddCenterlines(grpc::ServerContext* context,
 					if (!SelectViewEntityAt(doc, ctx.view, a, std::nullopt, 0) || !SelectViewEntityAt(doc, ctx.view, b, std::nullopt, 0))
 						return fail(grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "SolidWorks wouldn't select " + which + "'s entities"));
 					ATL::CComPtr<ICenterLine> line;
-					HRESULT hr = drawing->InsertCenterLine2(&line);
+					const HRESULT hr = drawing->InsertCenterLine2(&line);
 					if (FAILED(hr))
 						return fail(ComError("IDrawingDoc::InsertCenterLine2", hr));
 					if (!line)
