@@ -52,7 +52,9 @@ $instancesDir = Join-Path $env:LOCALAPPDATA 'sld_mcp\instances'
 
 # The 3DEXPERIENCE launcher command. It returns at once; the
 # launcher then signs in and starts SLDWORKS.exe on its own.
-$catstart = 'C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2026x\win_b64\code\bin\CATSTART.exe'
+# The launcher updates itself into a new R20xx folder: take the newest.
+$catstart = (Get-ChildItem 'C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R20*x\win_b64\code\bin\CATSTART.exe' -ErrorAction SilentlyContinue |
+    Sort-Object FullName | Select-Object -Last 1).FullName
 $catstartArgs = '-run "SWXDesktopLauncher.exe" -object "--AppName=\"SWXCSWK_AP\" -tenant=OI000596756 -monoapp ' +
     '-3DRegistryURL=https://eu1-makers-registry.3dexperience.3ds.com ' +
     '-LaunchAppDir=\"C:\Program Files\Dassault Systemes\SOLIDWORKS Apps 2025\SOLIDWORKS\" " -nowindow'
@@ -247,7 +249,7 @@ function Start-Sw {
         return
     }
     if ((Get-SwProcess).Count -eq 0) {
-        if (-not (Test-Path -LiteralPath $catstart)) { throw "$catstart not found." }
+        if (-not $catstart) { throw "No SOLIDWORKS 3DEXPERIENCE R20xx\win_b64\code\bin\CATSTART.exe found." }
         Write-Step "Launching SolidWorks through the 3DEXPERIENCE launcher"
         Start-Process -FilePath $catstart -ArgumentList $catstartArgs | Out-Null
         while ((Get-SwProcess).Count -eq 0) {

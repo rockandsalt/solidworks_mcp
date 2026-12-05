@@ -1045,11 +1045,40 @@ grpc::Status SolidWorksService::AddBalloons(grpc::ServerContext* context,
 					options->put_Layout(request->layout());
 				options->put_IgnoreMultiple(request->every_instance() ? VARIANT_FALSE : VARIANT_TRUE);
 				SetBalloonOptions(options.p, *request);
+				// The balloons of further instances take the drawing's balloon defaults, not
+				// the options (issue #12): set those for the call. Same enums as the options.
+				constexpr long none = swDetailingNoOptionSpecified;
+				const std::tuple<long, bool, long> wanted[] = {
+					{ swDetailingBOMBalloonStyle, request->has_style(), request->style() },
+					{ swDetailingBOMBalloonFit, request->has_size(), request->size() },
+					{ swDetailingBOMUpperText, request->has_upper_content(), request->upper_content() },
+					{ swDetailingBOMLowerText, request->has_lower_content(), request->lower_content() } };
+				std::vector<std::pair<long, long>> saved;
+				if (request->every_instance())
+					for (const auto& [id, has, value] : wanted)
+					{
+						long old = 0;
+						VARIANT_BOOL set = VARIANT_FALSE;
+						if (has && SUCCEEDED(ext->GetUserPreferenceInteger(id, none, &old)) &&
+							SUCCEEDED(ext->SetUserPreferenceInteger(id, none, value, &set)) && set)
+							saved.emplace_back(id, old);
+					}
 				ATL::CComVariant notes;
 				const HRESULT hr = drawing->AutoBalloon5(options, &notes);
+				std::string unrestored;
+				for (const auto& [id, old] : saved)
+				{
+					VARIANT_BOOL restored = VARIANT_FALSE;
+					if (FAILED(ext->SetUserPreferenceInteger(id, none, old, &restored)) || !restored)
+						unrestored += (unrestored.empty() ? "" : ", ") + std::to_string(id);
+				}
 				doc->ClearSelection2(VARIANT_TRUE);
 				if (FAILED(hr))
 					return ComError("IDrawingDoc::AutoBalloon5", hr);
+				// Else the drawing keeps the request's balloon look as its default.
+				if (!unrestored.empty())
+					status = grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks didn't restore the drawing's balloon "
+						"defaults (swUserPreferenceIntegerValue_e " + unrestored + "); check Document Properties > Balloons");
 				for (const auto& disp : comvariant::ToDispatches(notes))
 					if (const ATL::CComQIPtr<INote> note(disp.p); note)
 					{

@@ -538,8 +538,8 @@ pub struct AddBalloonsParams {
     /// Auto Balloon: a balloon on every instance, not one per BOM item.
     #[serde(default)]
     pub every_instance: bool,
-    /// circle (default), split_circle (two texts), box, triangle, hexagon, diamond, pentagon,
-    /// underline, none.
+    /// circle, split_circle (two texts), box, triangle, hexagon, diamond, pentagon, underline,
+    /// none. Default: the drawing's balloon style (Document Properties; may be none).
     #[serde(default)]
     pub style: Option<BalloonStyle>,
     /// How many characters the balloon is sized for, 1..5; 0 = tight around the text.
