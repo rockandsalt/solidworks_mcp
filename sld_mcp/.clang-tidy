@@ -1,0 +1,98 @@
+# The usual recommended groups: bug finders (bugprone, cert, the Clang Static
+# Analyzer in clang-analyzer, concurrency), the C++ Core Guidelines, and
+# modernize/performance/readability. Not "*": it also turns on other projects'
+# house rules (llvm, google, fuchsia, ...) that contradict each other.
+# Turned off (style that fights COM/ATL code, no bugs found):
+#  - include-cleaner: doesn't see through pch.h and the #import .tlh files.
+#  - union-access, pointer-arithmetic, array-to-pointer-decay, c-arrays:
+#    VARIANT, SAFEARRAY and the Win32 APIs need them.
+#  - implicit-bool-conversion: if (ptr), if (SUCCEEDED(hr)) idioms.
+#  - braces-around-statements, inconsistent-ifelse-braces (its fix writes
+#    "} else {", not our Allman braces), trailing-return-type,
+#    return-braced-init-list, identifier-length, magic-numbers: house style /
+#    CAD constants.
+#  - math-missing-parentheses: a * b + c needs no parentheses; noise, no bugs.
+#  - avoid-pragma-once: MSVC-only project.
+#  - function-cognitive-complexity: flags most RPC handlers (187); splitting
+#    them is a refactor to verify in SolidWorks, not a lint fix.
+#  - avoid-unchecked-container-access, pro-bounds-constant-array-index: flag
+#    every v[i], also in loops bounded by size() (486).
+#  - pro-type-const-cast, -reinterpret-cast, -vararg, no-int-to-ptr: COM and
+#    Win32 signatures (BSTR, HWND, printf-style APIs) need them.
+#  - assignment-in-if-condition: the parenthesized
+#    "FAILED(x->Get(&v)) || (p = ToDoubles(v)).size() < 3" COM idiom (32).
+#  - avoid-nested-conditional-operator, easily-swappable-parameters,
+#    avoid-const-or-ref-data-members, enum-size: house style.
+#  - inefficient-string-concatenation: flags error messages built once on a
+#    return path.
+#  - no-recursion: feature and component trees are walked recursively.
+#  - cert-dcl37-c, cert-dcl51-cpp: aliases of bugprone-reserved-identifier,
+#    which has the ATL names below allowed.
+#  - missing-field-initializers: "WNDCLASSEXW wc = { sizeof(wc) };" and
+#    aggregates whose other members are filled in after; the rest is zeroed.
+#  - clang-analyzer optin EnumCastOutOfRange, VirtualCall: report inside the
+#    MSVC STL (<filesystem> flags) and ATL (statreg.h), not our code.
+Checks: >
+  bugprone-*,
+  cert-*,
+  clang-analyzer-*,
+  concurrency-*,
+  cppcoreguidelines-*,
+  misc-*,
+  modernize-*,
+  performance-*,
+  portability-*,
+  readability-*,
+  -misc-include-cleaner,
+  -cppcoreguidelines-pro-type-union-access,
+  -cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  -cppcoreguidelines-pro-bounds-array-to-pointer-decay,
+  -cppcoreguidelines-avoid-c-arrays,
+  -modernize-avoid-c-arrays,
+  -readability-implicit-bool-conversion,
+  -readability-braces-around-statements,
+  -readability-inconsistent-ifelse-braces,
+  -modernize-use-trailing-return-type,
+  -modernize-return-braced-init-list,
+  -readability-identifier-length,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -readability-magic-numbers,
+  -readability-math-missing-parentheses,
+  -portability-avoid-pragma-once,
+  -readability-function-cognitive-complexity,
+  -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
+  -cppcoreguidelines-pro-bounds-constant-array-index,
+  -cppcoreguidelines-pro-type-const-cast,
+  -cppcoreguidelines-pro-type-reinterpret-cast,
+  -cppcoreguidelines-pro-type-vararg,
+  -performance-no-int-to-ptr,
+  -bugprone-assignment-in-if-condition,
+  -readability-avoid-nested-conditional-operator,
+  -bugprone-easily-swappable-parameters,
+  -cppcoreguidelines-avoid-const-or-ref-data-members,
+  -performance-enum-size,
+  -performance-inefficient-string-concatenation,
+  -misc-no-recursion,
+  -cert-dcl37-c,
+  -cert-dcl51-cpp,
+  -clang-analyzer-optin.core.EnumCastOutOfRange,
+  -clang-analyzer-optin.cplusplus.VirtualCall,
+  -clang-diagnostic-missing-field-initializers
+CheckOptions:
+  # Plain structs (all members public) are fine; flag only mixed classes.
+  misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
+  # RAII guards delete copying, which also removes the moves.
+  cppcoreguidelines-special-member-functions.AllowMissingMoveFunctionsWhenCopyIsDeleted: true
+  # CSwAddin: an ATL class, created and destroyed only by ATL.
+  cppcoreguidelines-special-member-functions.AllowSoleDefaultDtor: true
+  # Pick::Kind, RefShape::Kind: the struct already scopes them.
+  cppcoreguidelines-use-enum-class.IgnoreUnscopedEnumsInClasses: true
+  # ATL's configuration macros (framework.h) and its module object (dllmain.h).
+  bugprone-reserved-identifier.AllowedIdentifiers: '_ATL_APARTMENT_THREADED;_ATL_NO_AUTOMATIC_NAMESPACE;_ATL_CSTRING_EXPLICIT_CONSTRUCTORS;_AtlModule'
+# Every finding fails the build (sld_mcp.vcxproj runs tidy.py after ClCompile).
+WarningsAsErrors: '*'
+# Our headers only (sld_mcp\*.h, sld_mcp\service\*.h): not grpc/protobuf,
+# ATL, the generated .pb.h/.tlh or MIDL's sldmcp_i.h.
+HeaderFilterRegex: 'sld_mcp[\\/](service[\\/])?[A-Za-z]+\.h$'
+# VS's resource editor writes Resource.h, and rc.exe needs its #defines.
+ExcludeHeaderFilterRegex: 'Resource\.h$'

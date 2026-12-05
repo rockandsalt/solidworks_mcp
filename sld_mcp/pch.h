@@ -15,10 +15,18 @@
 // hardcoded path here.
 // GetOpenFileName and PropertySheet are also windows.h macros (-> ...W under
 // UNICODE), so rename the type-library methods to avoid warning C4278.
+#ifdef __clang__
+// clang-tidy can't read #import: it gets the .tlh files the MSVC build wrote
+// to $(IntDir) (ClangTidyAdditionalOptions in the vcxproj).
+#include "sldworks.tlh"
+#include "swpublished.tlh"
+#include "swconst.tlh"
+#else
 #import "sldworks.tlb" raw_interfaces_only, raw_native_types, no_namespace, named_guids, \
 	rename("GetOpenFileName", "SwGetOpenFileName"), rename("PropertySheet", "SwPropertySheet")
 #import "swpublished.tlb" raw_interfaces_only, raw_native_types, no_namespace, named_guids
 // Enums (swDocumentTypes_e, swUserPreferenceStringValue_e, ...).
 #import "swconst.tlb" raw_interfaces_only, raw_native_types, no_namespace, named_guids
+#endif
 
 #endif //PCH_H

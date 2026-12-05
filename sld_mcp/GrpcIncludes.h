@@ -13,9 +13,11 @@
 //  - C4996: /sdl turns deprecation warnings into errors, and grpc++'s own
 //    headers still call abseil/grpc APIs that have since been deprecated.
 //  - C4018, C4099, C4244, C4267: sign/conversion noise from protobuf and abseil.
+//  - C4702: unreachable code in protobuf's map.h. A code-generation warning,
+//    so /external:W0 (TreatAngleIncludeAsExternal in the vcxproj) misses it.
 #pragma once
 
-#pragma warning(disable : 4996 4018 4099 4244 4267)
+#pragma warning(disable : 4996 4018 4099 4244 4267 4702)
 
 #include <grpcpp/grpcpp.h>
 #include <grpcpp/impl/service_type.h>

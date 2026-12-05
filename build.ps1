@@ -7,6 +7,7 @@
     .\build.ps1 -Target server                   # Rust only (fine while SolidWorks is open)
     .\build.ps1 -Target addin -Configuration Release
     .\build.ps1 -Target test                     # native tests, without running SolidWorks
+    .\build.ps1 -Target tidy                     # build the add-in, then clang-tidy (sld_mcp\.clang-tidy)
     .\build.ps1 -Target test -SwTypeLibDir 'C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS (2)'
     .\build.ps1 -Clean                           # clean both
     .\build.ps1 -Target register                 # regsvr32 the Debug DLL (prompts for admin)
@@ -32,6 +33,10 @@
     PATH, in its default install folder, or in MAKENSIS), and bundles the
     vc_redist.x64.exe of the Visual Studio that built the add-in.
 
+    The tidy target needs the VS component "C++ Clang Compiler for Windows"
+    (clang-tidy) and Python. It builds the add-in, lints every .cpp (sld_mcp\tidy.py),
+    and fails on any finding. The other targets don't run clang-tidy.
+
     The test target builds the native tests (Catch2, sld_mcp\tests\*.cpp) in
     Release, with output separate from the installed or development DLL.
     It does not start, stop, or reset SolidWorks. SwTypeLibDir optionally overrides
@@ -39,7 +44,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('all', 'addin', 'server', 'register', 'test', 'test-session', 'installer')]
+    [ValidateSet('all', 'addin', 'server', 'register', 'test', 'tidy', 'test-session', 'installer')]
     [string]$Target = 'all',
 
     [ValidateSet('Debug', 'Release')]
@@ -378,6 +383,17 @@ function Build-Addin {
     if (-not $Clean) { Write-Host "    $dll" -ForegroundColor Green }
 }
 
+function Invoke-ClangTidy {
+    Assert-NotRunning 'SLDWORKS' 'Close SolidWorks before rebuilding the add-in.'
+    $msbuild = Find-MSBuild
+    Write-Step "Add-in: clang-tidy $Configuration|x64"
+    $addinProperties = @()
+    if ($SwTypeLibDir) { $addinProperties += "-p:SwTypeLibDir=$SwTypeLibDir" }
+    & $msbuild (Join-Path $root 'sld_mcp\sld_mcp.vcxproj') '-t:Build' '-p:SldMcpTidy=true' "-p:Configuration=$Configuration" '-p:Platform=x64' `
+        @addinProperties '-p:GenerateFullPaths=true' '-nologo' '-v:minimal'
+    if ($LASTEXITCODE -ne 0) { throw "clang-tidy run failed (MSBuild exit code $LASTEXITCODE)." }
+}
+
 function Test-Addin {
     Write-Step 'Native CAD execution tests (no running SolidWorks required)'
     # Every protocol operation must use the shared execution boundary exactly once.
@@ -460,7 +476,7 @@ function Register-Addin {
     if ($process.ExitCode -ne 0) { throw "regsvr32 failed with exit code $($process.ExitCode)." }
 }
 
-if ($Clean -and $Target -in 'installer', 'test') {
+if ($Clean -and $Target -in 'installer', 'test', 'tidy') {
     throw "-Clean doesn't apply to -Target $Target; use it with -Target all, addin or server."
 }
 if ($Cycle -and ($Clean -or $Target -notin 'all', 'server')) {
@@ -474,6 +490,7 @@ switch ($Target) {
     'addin'    { Build-Addin }
     'server'   { Build-Server }
     'test'     { Test-Addin }
+    'tidy'     { Invoke-ClangTidy }
     'register' { Register-Addin }
     'test-session' { Start-TestSession }
     'installer' { Build-Addin; Build-Server; Build-Installer; Build-Mcpb }
