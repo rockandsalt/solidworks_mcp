@@ -226,3 +226,18 @@ asm2 = [v["name"] for s in mcp.call("inspect_drawing").json["sheets"] for v in s
 r = mcp.call("add_balloons", view=asm2, style="split_circle",
              text="custom", custom_text="EF", lower_text="custom", lower_custom_text="GH")
 assert all(e["balloon"]["shows"] == "EF" and e["balloon"]["lower"] == "GH" for e in last_json(r.text)), r.text
+# every_instance (issue #12): the second block's balloon lost its border and lower text.
+mcp.call("create_drawing", paper_size="A3")
+mcp.call("create_drawing_view", model=str(assembly), at_mm=[110, 200], scale="1:1")
+asm3 = [v["name"] for s in mcp.call("inspect_drawing").json["sheets"] for v in s["views"]][0]
+r = mcp.call("add_balloons", view=asm3, every_instance=True, style="split_circle",
+             text="custom", custom_text="EF", lower_text="custom", lower_custom_text="GH")
+print(r.text)
+made = last_json(r.text)
+assert len(made) == 3, r.text  # plate + 2 blocks
+assert all(e.get("style", {}).get("border") == "split_circle" and e["balloon"]["shows"] == "EF"
+           and e["balloon"].get("lower") == "GH" for e in made), r.text
+# The drawing's balloon defaults came back: a balloon without style doesn't take the request's.
+r = mcp.call("add_balloons", view=asm3, components=["tables-block-2"])
+again = last_json(r.text)[0]
+assert again.get("style", {}).get("border") != "split_circle" and again["balloon"].get("lower") != "GH", r.text
