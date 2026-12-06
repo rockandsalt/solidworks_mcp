@@ -1,5 +1,7 @@
 # SolidWorks MCP
 
+[![SolidWorks MCP on Glama](https://glama.ai/mcp/servers/rockandsalt/solidworks_mcp/badges/score.svg)](https://glama.ai/mcp/servers/rockandsalt/solidworks_mcp)
+
 An [MCP](https://modelcontextprotocol.io) server that lets AI assistants such as
 Claude and Codex model in SOLIDWORKS: sketch, build and edit features,
 assemble components, make drawings, and inspect the result.
