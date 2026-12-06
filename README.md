@@ -110,6 +110,12 @@ The Rust code is kept `cargo fmt`-clean (CI checks it). To have commits
 refused when it isn't, enable the repo's hooks once per clone:
 `git config core.hooksPath .githooks`.
 
+## Feedback
+
+Built something with it? Share it in
+[Show and tell](https://github.com/rockandsalt/solidworks_mcp/discussions/categories/show-and-tell).
+Something broke? [Open an issue](../../issues).
+
 ## License
 
 [AGPL-3.0](LICENSE)
