@@ -29,6 +29,13 @@ namespace sld_mcp::service
 	grpc::Status SelectSeedFeatures(IModelDoc2* doc, const std::vector<ATL::CComPtr<IFeature>>& features, long mark);
 	grpc::Status SelectSeedBodies(IModelDoc2* doc, const std::vector<ATL::CComPtr<IBody2>>& bodies, long mark);
 
+	// Deletes a new feature: FAILED_PRECONDITION "SolidWorks made <name> but it
+	// <problem>, so it was deleted again -- <why>".
+	grpc::Status DeleteUnwanted(IModelDoc2* doc, IFeature* feature, const std::string& problem, const std::string& why);
+
+	// A new feature that failed to rebuild is deleted again (DeleteUnwanted).
+	grpc::Status KeepIfRebuilt(IModelDoc2* doc, IFeature* feature, const std::string& why);
+
 	// A new mirror or pattern that failed to rebuild, or changed nothing (no
 	// faces: a copied cut beyond the body builds without an error), is
 	// deleted again: FAILED_PRECONDITION saying so, `why` appended.

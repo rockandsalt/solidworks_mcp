@@ -121,7 +121,7 @@ pub(crate) fn body_id(ids: &IdRegistry, body: &str, what: &str) -> Result<Vec<u8
     if Kind::of_id(body) != Some(Kind::Body) {
         return Err(invalid(format!(
             "{what}: {body:?} isn't a body id -- give ids like \"body:1\" from inspect_model \
-             (what=\"bodies\"), or pass features in `features`"
+             (what=\"bodies\")"
         )));
     }
     ids.persist_id(body).ok_or_else(|| {

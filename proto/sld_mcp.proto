@@ -143,8 +143,9 @@ service SolidWorks {
   // (InsertMoveCopyBody2). Same preconditions as ExtrudeSketch;
   // INVALID_ARGUMENT for a bad combination of fields or ids that aren't
   // bodies, NOT_FOUND for stale ids or unknown names, FAILED_PRECONDITION when
-  // SolidWorks won't make the feature or it would change nothing (nothing is
-  // left behind then).
+  // SolidWorks won't make the feature, it would change nothing, or a body to
+  // subtract or split isn't reached (nothing is left behind then, except piece
+  // files of a failed split, which the error names).
   rpc CombineBodies(CombineBodiesRequest) returns (BodyFeatureResponse);
   rpc SplitBodies(SplitBodiesRequest) returns (BodyFeatureResponse);
   rpc MoveCopyBodies(MoveCopyBodiesRequest) returns (BodyFeatureResponse);
@@ -1685,7 +1686,7 @@ message MoveCopyBodiesRequest {
   // Meters, model space.
   Vec3 rotation_center = 4;
   // 0: move the bodies themselves. Else leave them and make this many copies,
-  // each a step further (in place without a motion).
+  // each a step further (in place without a motion). At most 500 new bodies.
   int32 copies = 5;
   // A sketch line, straight edge or reference axis to move along, from its
   // start to its end by `distance` (meters; negative: the other way).

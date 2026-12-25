@@ -106,6 +106,9 @@
     <ClInclude Include="service\SeedHelpers.h">
       <Filter>Header Files\service</Filter>
     </ClInclude>
+    <ClInclude Include="service\SplitHelpers.h">
+      <Filter>Header Files\service</Filter>
+    </ClInclude>
     <ClInclude Include="service\SketchHelpers.h">
       <Filter>Header Files\service</Filter>
     </ClInclude>

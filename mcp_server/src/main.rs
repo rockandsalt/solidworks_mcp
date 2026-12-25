@@ -882,9 +882,10 @@ impl SolidWorksTools {
 
     #[tool(
         description = "Extrude a closed sketch of the active part into a solid, merging with any \
-                       body it touches (unless merge=false), or with cut=true remove material to a depth or through_all. A cut \
-                       goes against the sketch normal (into the part, for a sketch on its face); \
-                       if that removes nothing it goes the other way and says so."
+                       body it touches (unless merge=false), or with cut=true remove material to \
+                       a depth or through_all. A cut goes against the sketch normal (into the \
+                       part, for a sketch on its face); if that removes nothing it goes the other \
+                       way and says so."
     )]
     async fn extrude_sketch(
         &self,

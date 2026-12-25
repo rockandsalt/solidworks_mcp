@@ -7,6 +7,7 @@
 #include "ReferenceHelpers.h"
 #include "SeedHelpers.h"
 #include "SketchHelpers.h"
+#include "SplitHelpers.h"
 #include <filesystem>
 
 using namespace sld_mcp::service;
@@ -22,15 +23,15 @@ namespace
 	constexpr long kMoveFromMark = 4;
 	constexpr long kMoveToMark = 8;
 
-	// The active part and what every handler here needs from it.
-	struct ActivePart
+	// The active part, open for edits, and what every handler here needs from it.
+	struct PartContext
 	{
 		ATL::CComPtr<IModelDoc2> doc;
 		ATL::CComPtr<IModelDocExtension> ext;
 		ATL::CComPtr<IFeatureManager> featureManager;
 	};
 
-	grpc::Status GetActivePart(ISldWorks* swApp, ActivePart& part)
+	grpc::Status GetEditablePartContext(ISldWorks* swApp, PartContext& part)
 	{
 		if (grpc::Status status = GetEditablePart(swApp, part.doc); !status.ok())
 			return status;
@@ -50,17 +51,9 @@ namespace
 	grpc::Status Finish(IModelDoc2* doc, IFeature* feature, const std::string& why,
 		sld_mcp::v1::BodyFeatureResponse* response)
 	{
-		const std::string name = FeatureName(feature);
-		VARIANT_BOOL warning = VARIANT_FALSE;
-		long error = swFeatureErrorNone;
-		if (SUCCEEDED(feature->GetErrorCode2(&warning, &error)) && error != swFeatureErrorNone && !warning)
-		{
-			DeleteFeature(doc, feature);
-			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
-				"SolidWorks made " + name + " but it failed to rebuild (swFeatureError_e " + std::to_string(error) +
-				"), so it was deleted again -- " + why);
-		}
-		response->set_feature_name(name);
+		if (grpc::Status status = KeepIfRebuilt(doc, feature, why); !status.ok())
+			return status;
+		response->set_feature_name(FeatureName(feature));
 		response->set_body_count(SolidBodyCount(doc));
 		return grpc::Status::OK;
 	}
@@ -77,8 +70,95 @@ namespace
 		return body && SUCCEEDED(body->GetType(&t)) && t == type;
 	}
 
+	// Whether two bodies share no volume, tried on copies. False if SolidWorks
+	// can't tell.
+	bool Misses(IBody2* body, IBody2* tool)
+	{
+		ATL::CComPtr<IDispatch> bodyCopy;
+		ATL::CComPtr<IDispatch> toolCopy;
+		if (FAILED(body->Copy(&bodyCopy)) || FAILED(tool->Copy(&toolCopy)) || !toolCopy)
+			return false;
+		const ATL::CComQIPtr<IBody2> target(bodyCopy);
+		long error = swBodyOperationUnknownError;
+		ATL::CComVariant common;
+		if (!target || FAILED(target->Operations2(SWBODYINTERSECT, toolCopy, &error, &common)))
+			return false;
+		if (error == swBodyOperationNoIntersect || error == swBodyOperationDisjointBodies)
+			return true;
+		if (error != swBodyOperationNoError)
+			return false;
+		double volume = 0.0;
+		for (const auto& piece : comvariant::ToDispatches(common))
+			volume += BodyVolume(ATL::CComQIPtr<IBody2>(piece.p));
+		return volume < kVolumeTolerance;
+	}
+
+	// Cuts with the selected tool and picks the pieces to keep. `wanted` are the
+	// names of the bodies to cut (empty: every solid body); each must be cut.
+	grpc::Status CutPieces(const PartContext& part, const std::vector<std::string>& wanted, const std::string& why,
+		std::vector<ATL::CComPtr<IDispatch>>& pieces)
+	{
+		// PreSplitBody2 cuts every body of the part, whatever bodies are selected,
+		// and also hands back those it didn't cut. The pieces of one body keep its
+		// name; bodies none of whose pieces go to PostSplitBody2 stay whole.
+		ATL::CComVariant cut;
+		const HRESULT hr = part.featureManager->PreSplitBody2(&cut);
+		if (FAILED(hr))
+			return ComError("IFeatureManager::PreSplitBody2", hr);
+		const std::vector<ATL::CComPtr<IDispatch>> all = comvariant::ToDispatches(cut);
+		std::vector<SplitPiece> described;
+		for (const auto& piece : all)
+		{
+			const ATL::CComQIPtr<IBody2> body(piece.p);
+			described.push_back({ BodyName(body), IsBodyType(body, swSolidBody) });
+		}
+		const SplitChoice choice = ChoosePieces(described, wanted);
+		if (choice.pieces.empty())
+			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
+				"that doesn't split " + std::string(wanted.empty() ? "any body" : "the given bodies") + " -- " + why);
+		if (!choice.uncut.empty())
+		{
+			std::string uncut;
+			for (const size_t i : choice.uncut)
+				uncut += (uncut.empty() ? "body " : ", body ") + std::to_string(i + 1);
+			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
+				"nothing was split: it doesn't cut " + uncut + " -- leave out what it doesn't cut, or " + why);
+		}
+		for (const size_t i : choice.pieces)
+			pieces.push_back(all[i]);
+		return grpc::Status::OK;
+	}
+
+	// Refuses if one of the files is there already.
+	grpc::Status CheckFree(const std::vector<std::filesystem::path>& files)
+	{
+		for (const std::filesystem::path& file : files)
+		{
+			std::error_code ec;
+			if (std::filesystem::exists(file, ec) || ec)
+				return grpc::Status(grpc::StatusCode::ALREADY_EXISTS,
+					ToUtf8(ATL::CComBSTR(file.c_str())) +
+					" already exists (or can't be checked) -- nothing was split; give another folder");
+		}
+		return grpc::Status::OK;
+	}
+
+	// For the error of a split that went wrong: the piece files it left.
+	std::string WrittenText(const std::vector<std::filesystem::path>& files)
+	{
+		std::string text;
+		for (const std::filesystem::path& file : files)
+		{
+			std::error_code ec;
+			if (std::filesystem::exists(file, ec))
+				text += (text.empty() ? "; these piece files were written and are still there: " : ", ") +
+					ToUtf8(ATL::CComBSTR(file.c_str()));
+		}
+		return text;
+	}
+
 	// Selects what SplitBodies splits with.
-	grpc::Status SelectSplitTool(const ActivePart& part, const sld_mcp::v1::SplitBodiesRequest& request)
+	grpc::Status SelectSplitTool(const PartContext& part, const sld_mcp::v1::SplitBodiesRequest& request)
 	{
 		part.doc->ClearSelection2(VARIANT_TRUE);
 		if (!request.sketch_name().empty())
@@ -151,8 +231,8 @@ grpc::Status SolidWorksService::CombineBodies(grpc::ServerContext* context,
 
 	return m_executor.Execute(context, "CombineBodies", ExecutionPolicy::CompleteOperation,
 		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
-		ActivePart part;
-		if (grpc::Status status = GetActivePart(swApp, part); !status.ok())
+		PartContext part;
+		if (grpc::Status status = GetEditablePartContext(swApp, part); !status.ok())
 			return status;
 
 		std::vector<ATL::CComPtr<IBody2>> main;
@@ -167,6 +247,17 @@ grpc::Status SolidWorksService::CombineBodies(grpc::ServerContext* context,
 		}
 		if (grpc::Status status = ResolveSeedBodies(part.ext, request->bodies(), bodies, names); !status.ok())
 			return status;
+
+		// Subtracting a body that doesn't reach the main one makes a feature
+		// without an error that only deletes that body (seen 2026-12-25).
+		std::string missing;
+		for (size_t i = 0; subtract && i < bodies.size(); ++i)
+			if (Misses(main.front(), bodies[i]))
+				missing += (missing.empty() ? "body " : ", body ") + std::to_string(i + 1);
+		if (!missing.empty())
+			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
+				"nothing was subtracted: these don't overlap the main body and would only be deleted: " + missing +
+				" -- leave them out");
 
 		PreferenceToggles toggles(swApp);
 		toggles.Set(swShowErrorsEveryRebuild, false);
@@ -196,16 +287,9 @@ grpc::Status SolidWorksService::CombineBodies(grpc::ServerContext* context,
 			: "all the bodies must share a common volume";
 		if (!combine)
 			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "SolidWorks couldn't combine those bodies -- " + why);
-		// Subtracting a body that doesn't reach the main one makes a feature
-		// without an error that only deletes that body (seen 2026-12-25).
+		// In case the check before couldn't tell.
 		if (subtract && std::abs(volumeBefore - toolVolume - SolidVolume(part.doc)) < kVolumeTolerance)
-		{
-			const std::string name = FeatureName(combine);
-			DeleteFeature(part.doc, combine);
-			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
-				"SolidWorks made " + name + " but it removed nothing from the main body, so it was deleted again -- " +
-				why);
-		}
+			return DeleteUnwanted(part.doc, combine, "removed nothing from the main body", why);
 		return Finish(part.doc, combine, why, response);
 	});
 }
@@ -226,17 +310,18 @@ grpc::Status SolidWorksService::SplitBodies(grpc::ServerContext* context,
 
 	return m_executor.Execute(context, "SplitBodies", ExecutionPolicy::CompleteOperation,
 		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
-		ActivePart part;
-		if (grpc::Status status = GetActivePart(swApp, part); !status.ok())
+		PartContext part;
+		if (grpc::Status status = GetEditablePartContext(swApp, part); !status.ok())
 			return status;
 
 		std::vector<ATL::CComPtr<IBody2>> bodies;
 		std::string names;
 		if (grpc::Status status = ResolveSeedBodies(part.ext, request->bodies(), bodies, names); !status.ok())
 			return status;
-		std::set<std::string> wanted;
+		std::vector<std::string> wanted;
+		wanted.reserve(bodies.size());
 		for (const auto& body : bodies)
-			wanted.insert(BodyName(body));
+			wanted.push_back(BodyName(body));
 		std::filesystem::path partFile;
 		const bool save = !request->save_folder().empty();
 		if (save)
@@ -249,61 +334,34 @@ grpc::Status SolidWorksService::SplitBodies(grpc::ServerContext* context,
 		if (grpc::Status status = SelectSplitTool(part, *request); !status.ok())
 			return status;
 
-		// PreSplitBody2 cuts every body of the part, whatever bodies are selected,
-		// and also hands back those it didn't cut. The pieces of one body keep its
-		// name; bodies none of whose pieces go to PostSplitBody2 stay whole.
-		ATL::CComVariant cut;
-		HRESULT hr = part.featureManager->PreSplitBody2(&cut);
-		if (FAILED(hr))
-		{
-			part.doc->ClearSelection2(VARIANT_TRUE);
-			return ComError("IFeatureManager::PreSplitBody2", hr);
-		}
-		const std::vector<ATL::CComPtr<IDispatch>> all = comvariant::ToDispatches(cut);
-		std::map<std::string, int> pieceCount;
-		for (const auto& piece : all)
-			++pieceCount[BodyName(ATL::CComQIPtr<IBody2>(piece.p))];
-		std::vector<IDispatch*> pieces;
-		for (const auto& piece : all)
-		{
-			const ATL::CComQIPtr<IBody2> body(piece.p);
-			const std::string name = BodyName(body);
-			if (pieceCount[name] > 1 && (wanted.empty() ? IsBodyType(body, swSolidBody) : wanted.count(name) > 0))
-				pieces.push_back(piece);
-		}
 		const std::string why = bySketch
 			? "the sketch, extended along its normal both ways, must cut right across a body"
 			: "the plane, face or surface must cut right through a body (and SolidWorks splits nothing when a surface "
 			  "body lies in that very plane: split with the surface body then)";
-		if (pieces.empty())
+		std::vector<ATL::CComPtr<IDispatch>> pieces;
+		std::vector<std::filesystem::path> files;
+		grpc::Status planned = CutPieces(part, wanted, why, pieces);
+		if (planned.ok() && save)
+		{
+			files = PieceFiles(FromUtf8(request->save_folder()).m_str, partFile, pieces.size());
+			planned = CheckFree(files);
+		}
+		if (!planned.ok())
 		{
 			part.doc->ClearSelection2(VARIANT_TRUE);
-			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
-				"that doesn't split " + std::string(wanted.empty() ? "any body" : "the given bodies") + " -- " + why);
+			return planned;
 		}
 
-		std::vector<ATL::CComBSTR> files(pieces.size());
-		for (size_t i = 0; save && i < pieces.size(); ++i)
-		{
-			const std::filesystem::path file = std::filesystem::path(FromUtf8(request->save_folder()).m_str) /
-				(partFile.stem().wstring() + L" " + std::to_wstring(i + 1) + L".SLDPRT");
-			files[i] = file.c_str();
-			std::error_code ec;
-			if (std::filesystem::exists(file, ec) || ec)
-			{
-				part.doc->ClearSelection2(VARIANT_TRUE);
-				return grpc::Status(grpc::StatusCode::ALREADY_EXISTS,
-					ToUtf8(files[i]) + " already exists (or can't be checked) -- nothing was split; give another "
-					"folder");
-			}
-		}
-
+		const std::vector<IDispatch*> kept(pieces.begin(), pieces.end());
+		std::vector<ATL::CComBSTR> savePaths(pieces.size()); // empty = no file
+		for (size_t i = 0; i < files.size(); ++i)
+			savePaths[i] = files[i].c_str();
 		ATL::CComPtr<IDispatch> made;
-		hr = part.featureManager->PostSplitBody2(
-			comvariant::FromDispatches(pieces),
-			VARIANT_FALSE,                                                              // ConsumeCut: keep the pieces
-			comvariant::FromDispatches(std::vector<IDispatch*>(pieces.size(), nullptr)), // Origins: default
-			comvariant::FromBstrs(files),                                                // SavePaths: empty = no file
+		const HRESULT hr = part.featureManager->PostSplitBody2(
+			comvariant::FromDispatches(kept),
+			VARIANT_FALSE,                                                            // ConsumeCut: keep the pieces
+			comvariant::FromDispatches(std::vector<IDispatch*>(kept.size(), nullptr)), // Origins: default
+			comvariant::FromBstrs(savePaths),
 			ATL::CComBSTR(L""),
 			&made);
 		part.doc->ClearSelection2(VARIANT_TRUE);
@@ -311,18 +369,18 @@ grpc::Status SolidWorksService::SplitBodies(grpc::ServerContext* context,
 			return ComError("IFeatureManager::PostSplitBody2", hr);
 		const ATL::CComQIPtr<IFeature> split(made);
 		if (!split)
-			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "SolidWorks couldn't make the split -- " + why);
-		if (grpc::Status status = Finish(part.doc, split, why, response); !status.ok())
-			return status;
-		for (const ATL::CComBSTR& file : files)
+			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
+				"SolidWorks couldn't make the split -- " + why + WrittenText(files));
+		if (const grpc::Status status = Finish(part.doc, split, why, response); !status.ok())
+			return grpc::Status(status.error_code(), status.error_message() + WrittenText(files));
+		for (const std::filesystem::path& file : files)
 		{
-			if (!save)
-				break;
 			std::error_code ec;
-			if (!std::filesystem::exists(file.m_str, ec))
+			if (!std::filesystem::exists(file, ec))
 				return grpc::Status(grpc::StatusCode::INTERNAL,
-					"SolidWorks made " + response->feature_name() + " but didn't write " + ToUtf8(file));
-			response->add_saved_files(ToUtf8(file));
+					"SolidWorks made " + response->feature_name() + ", which is still in the part, but didn't write " +
+					ToUtf8(ATL::CComBSTR(file.c_str())) + WrittenText(files));
+			response->add_saved_files(ToUtf8(ATL::CComBSTR(file.c_str())));
 		}
 		return grpc::Status::OK;
 	});
@@ -355,14 +413,15 @@ grpc::Status SolidWorksService::MoveCopyBodies(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "one feature makes one kind of motion");
 	if (motions == 0 && copies == 0)
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "give a translation or a rotation");
-	if (request->bodies_size() == 0 || request->bodies_size() > kMaxSeeds || copies < 0 || copies > kMaxSeeds)
+	if (request->bodies_size() == 0 || request->bodies_size() > kMaxSeeds || copies < 0 ||
+		static_cast<long long>(request->bodies_size()) * copies > kMaxSeeds)
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
-			"give 1 to " + std::to_string(kMaxSeeds) + " bodies, and at most that many copies");
+			"give 1 to " + std::to_string(kMaxSeeds) + " bodies, and at most that many copies in all (bodies x copies)");
 
 	return m_executor.Execute(context, "MoveCopyBodies", ExecutionPolicy::CompleteOperation,
 		[&](RequestControl&, ISldWorks* swApp) -> grpc::Status {
-		ActivePart part;
-		if (grpc::Status status = GetActivePart(swApp, part); !status.ok())
+		PartContext part;
+		if (grpc::Status status = GetEditablePartContext(swApp, part); !status.ok())
 			return status;
 		std::vector<ATL::CComPtr<IBody2>> bodies;
 		std::string names;

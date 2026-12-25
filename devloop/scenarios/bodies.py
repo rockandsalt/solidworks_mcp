@@ -108,9 +108,13 @@ for op, args, expected in [
 
 refused("combine_bodies", "touch or overlap", operation="add", bodies=[A, C])
 refused("combine_bodies", "common volume", operation="common", bodies=[A, C])
-# SolidWorks makes a feature that only deletes C.
-refused("combine_bodies", "removed nothing", operation="subtract", main_body=A, bodies=[C])
+# SolidWorks makes a feature that only deletes C, also next to a B that does cut.
+refused("combine_bodies", "don't overlap the main body", operation="subtract", main_body=A, bodies=[C])
+refused("combine_bodies", f"body 2 = {C}", operation="subtract", main_body=A, bodies=[B, C])
 refused("combine_bodies", "main_body", operation="subtract", bodies=[C])
+r = box(-10, 0, height=10, merge=False)    # touches A's side, shares no volume
+refused("combine_bodies", "don't overlap the main body", operation="subtract", main_body=body(8000), bodies=[body(1000)])
+undo_feature(re.search(r"created (\S+)", r.text).group(1))
 A, B, C = body(8000), body(6000), body(2000)
 
 # ---- Move, copy -----------------------------------------------------------------
@@ -148,9 +152,11 @@ undo_feature(name_of(r))
 A = body(8000)
 refused("move_copy_bodies", "not both", bodies=[A], translate_mm=[1, 0, 0], rotate_deg=[90, 0, 0])
 refused("move_copy_bodies", "nothing to do", bodies=[A])
+refused("move_copy_bodies", "bodies x copies", bodies=[A, body(6000)], copies=251)
 
 # A copy in place keeps what a subtract uses up.
 r = mcp.call("move_copy_bodies", bodies=[body(6000)], copies=1)
+# The original or its copy: they are the same.
 B = next(b["id"] for b in bodies() if abs(b["volume_mm3"] - 6000) < 6)
 r2 = mcp.call("combine_bodies", operation="subtract", main_body=body(8000), bodies=[B])
 check_volumes([6000, 6000, 2000], "subtract with a kept tool")
@@ -180,6 +186,7 @@ mcp.call("sketch", shape="rectangle", width_mm=40, height_mm=20)
 mcp.call("extrude_sketch", depth_mm=10, mid_plane=True)
 box(100, 110, merge=False)
 refused("split_bodies", "given bodies", plane="front", bodies=[body(2000)])
+refused("split_bodies", "doesn't cut body 2", plane="front", bodies=[body(8000), body(2000)])
 mcp.call("split_bodies", plane="front", bodies=[body(8000)])
 check_volumes([4000, 4000, 2000], "one body split by a default plane")
 
@@ -238,7 +245,8 @@ r = mcp.call("move_copy_bodies", bodies=[body(8000)], along=axis, distance_mm=9)
 got = middle_of(8000)
 assert abs(math.dist(got, start) - 9) < 1e-3, (got, start)
 undo_feature(name_of(r))
-refused("move_copy_bodies", "", bodies=[body(8000)], along="Right Plane x", distance_mm=5)
+mcp.call("create_reference_geometry", geometry="plane", references=[{"entity": "front", "offset_mm": 20}])
+refused("move_copy_bodies", "isn't a reference axis", bodies=[body(8000)], along=features()[-1], distance_mm=5)
 
 # ---- merge=false for revolve, sweep and loft -------------------------------------------
 

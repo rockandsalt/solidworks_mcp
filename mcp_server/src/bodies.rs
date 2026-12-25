@@ -12,7 +12,7 @@ use crate::inspect::{IdRegistry, Kind, MM_PER_M};
 use crate::mirror::{body_id, unique};
 use crate::refgeom::{self, Shape};
 
-/// The add-in's limit, for bodies and for copies.
+/// The add-in's limit, for the bodies of a call and for the copies it makes in all.
 const MAX_BODIES: usize = 500;
 
 fn invalid(message: impl Into<String>) -> McpError {
@@ -233,8 +233,10 @@ pub fn move_request(
     if bodies.is_empty() {
         return Err(invalid("give the bodies to move or copy"));
     }
-    if params.copies as usize > MAX_BODIES {
-        return Err(invalid(format!("at most {MAX_BODIES} copies per call")));
+    if bodies.len().saturating_mul(params.copies as usize) > MAX_BODIES {
+        return Err(invalid(format!(
+            "at most {MAX_BODIES} copies per call in all (bodies x copies)"
+        )));
     }
     let given = |v: Option<[f64; 3]>| v.is_some_and(|v| v != [0.0; 3]);
     let (moves, turns) = (given(params.translate_mm), given(params.rotate_deg));
@@ -448,7 +450,7 @@ mod tests {
 
     #[test]
     fn moves_in_meters_and_radians() {
-        let (mut ids, a, _, edge) = registry();
+        let (mut ids, a, b, edge) = registry();
         let vertices = [b"v1", b"v2"].map(|v| ids.id_for(Kind::Vertex, v).unwrap());
         let p = |translate_mm, rotate_deg, rotate_about_mm, copies| MoveCopyParams {
             bodies: vec![a.clone()],
@@ -476,6 +478,13 @@ mod tests {
                 < 1e-15
         );
         assert!(move_request(&ids, &p(None, None, None, 1)).is_ok());
+        // The limit is on bodies x copies.
+        let two = |copies| MoveCopyParams {
+            bodies: vec![a.clone(), b.clone()],
+            ..p(None, None, None, copies)
+        };
+        assert!(move_request(&ids, &two(250)).is_ok());
+        assert!(move_request(&ids, &two(251)).is_err());
         let line = |along: &str, distance_mm| MoveCopyParams {
             along: Some(along.into()),
             distance_mm,

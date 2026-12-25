@@ -15,7 +15,7 @@ namespace sld_mcp::service
 			if (!std::isfinite(value))
 				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "preference double must be finite: " + std::to_string(id));
 
-		constexpr long none = swDetailingNoOptionSpecified;
+		static constexpr long none = swDetailingNoOptionSpecified;
 		struct Restore { std::string name; std::function<bool()> write; };
 		std::vector<Restore> undo;
 		auto refused = [&](const std::string& why) {

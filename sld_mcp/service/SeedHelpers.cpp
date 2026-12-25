@@ -97,21 +97,31 @@ namespace sld_mcp::service
 		return grpc::Status::OK;
 	}
 
-	grpc::Status KeepIfBuilt(IModelDoc2* doc, IFeature* feature, const std::string& why)
+	grpc::Status DeleteUnwanted(IModelDoc2* doc, IFeature* feature, const std::string& problem, const std::string& why)
 	{
-		VARIANT_BOOL warning = VARIANT_FALSE;
-		long error = swFeatureErrorNone;
-		long faces = 0;
-		const bool failed =
-			SUCCEEDED(feature->GetErrorCode2(&warning, &error)) && error != swFeatureErrorNone && !warning;
-		if (!failed && (FAILED(feature->GetFaceCount(&faces)) || faces != 0))
-			return grpc::Status::OK;
 		const std::string name = FeatureName(feature);
 		DeleteFeature(doc, feature);
 		return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
-			"SolidWorks made " + name + " but it " +
-			(failed ? "failed to rebuild (swFeatureError_e " + std::to_string(error) + ")" : "changed nothing") +
-			", so it was deleted again -- " + why);
+			"SolidWorks made " + name + " but it " + problem + ", so it was deleted again -- " + why);
+	}
+
+	grpc::Status KeepIfRebuilt(IModelDoc2* doc, IFeature* feature, const std::string& why)
+	{
+		VARIANT_BOOL warning = VARIANT_FALSE;
+		long error = swFeatureErrorNone;
+		if (FAILED(feature->GetErrorCode2(&warning, &error)) || error == swFeatureErrorNone || warning)
+			return grpc::Status::OK;
+		return DeleteUnwanted(doc, feature, "failed to rebuild (swFeatureError_e " + std::to_string(error) + ")", why);
+	}
+
+	grpc::Status KeepIfBuilt(IModelDoc2* doc, IFeature* feature, const std::string& why)
+	{
+		if (grpc::Status status = KeepIfRebuilt(doc, feature, why); !status.ok())
+			return status;
+		long faces = 0;
+		if (FAILED(feature->GetFaceCount(&faces)) || faces != 0)
+			return grpc::Status::OK;
+		return DeleteUnwanted(doc, feature, "changed nothing", why);
 	}
 
 	int SolidBodyCount(IModelDoc2* doc)
