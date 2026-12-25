@@ -246,6 +246,9 @@
     <ClCompile Include="service\Helix.cpp">
       <Filter>Source Files\service</Filter>
     </ClCompile>
+    <ClCompile Include="service\Thread.cpp">
+      <Filter>Source Files\service</Filter>
+    </ClCompile>
     <ClCompile Include="service\FeatureTreeHelpers.cpp">
       <Filter>Source Files\service</Filter>
     </ClCompile>

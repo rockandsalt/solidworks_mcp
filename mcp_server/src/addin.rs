@@ -232,6 +232,8 @@ rpcs! {
     chamfer_edges(proto::ChamferEdgesRequest) -> proto::EdgeFeatureResponse;
     /// Sizes in meters, angles in radians.
     create_helix(proto::CreateHelixRequest) -> proto::CreateHelixResponse;
+    /// Pitch and length in meters.
+    cut_thread(proto::CutThreadRequest) -> proto::CutThreadResponse;
     /// Thicknesses in meters.
     shell_body(proto::ShellBodyRequest) -> proto::EdgeFeatureResponse;
     /// Thickness in meters, draft in radians.

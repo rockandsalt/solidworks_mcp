@@ -417,6 +417,7 @@
     <ClCompile Include="service\FeatureOrder.cpp" />
     <ClCompile Include="service\ConfigurationHelpers.cpp" />
     <ClCompile Include="service\Helix.cpp" />
+    <ClCompile Include="service\Thread.cpp" />
     <ClCompile Include="service\FeatureTreeHelpers.cpp" />
     <ClCompile Include="service\Files.cpp" />
     <ClCompile Include="service\HoleWizard.cpp" />

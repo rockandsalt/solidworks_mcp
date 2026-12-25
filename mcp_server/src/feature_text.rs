@@ -39,6 +39,7 @@ pub fn type_label(type_name: &str) -> &str {
         "ProfileFeature" => "sketch",
         "3DProfileFeature" => "3D sketch",
         "Helix" => "helix",
+        "SweepThread" => "thread",
         "Extrusion" | "BaseBody" | "Boss" => "boss-extrude",
         "Cut" => "cut-extrude",
         // SolidWorks 2026 types both a boss on an existing body and a cut "ICE".

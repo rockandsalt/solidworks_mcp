@@ -93,6 +93,14 @@ service SolidWorks {
   // one circle or when SolidWorks won't make the curve.
   rpc CreateHelix(CreateHelixRequest) returns (CreateHelixResponse);
 
+  // Cuts a modeled thread (SolidWorks' Thread feature) into the cylinder at a
+  // circular edge of the active part, with the Die profile on a shaft and the
+  // Tap profile in a hole. INVALID_ARGUMENT for an edge that isn't a full
+  // circle ending a cylinder, a size the profile doesn't have or a length
+  // beyond the cylinder, NOT_FOUND without the profile file,
+  // FAILED_PRECONDITION when SolidWorks won't make the thread.
+  rpc CutThread(CutThreadRequest) returns (CutThreadResponse);
+
   // Rounds edges of the active part with a constant-radius fillet
   // (IFeatureManager::FeatureFillet3), or bevels them with a chamfer
   // (IFeatureManager::InsertFeatureChamfer). Edges are given directly or
@@ -1468,6 +1476,31 @@ message CreateHelixResponse {
   Vec3 start = 8;
   Vec3 end = 9;
   double length = 10;
+}
+
+message CutThreadRequest {
+  // The circular edge the thread starts at.
+  bytes edge_persist_id = 1;
+  // Inch profiles instead of metric ones.
+  bool inch = 2;
+  // As the profile names it, e.g. "M10x1.5", "0.2500-20".
+  string size = 3;
+  // Meters, the pitch that `size` means.
+  double pitch = 4;
+  // Meters from the edge. 0 = the whole cylinder, less one pitch where a
+  // shoulder or a hole's bottom ends it.
+  double length = 5;
+  bool left_handed = 6;
+}
+
+message CutThreadResponse {
+  // Feature-tree name of the new feature, e.g. "Thread1".
+  string feature_name = 1;
+  // In a hole, not on a shaft.
+  bool internal = 2;
+  // The cylinder's diameter before the cut and the thread's length, meters.
+  double diameter = 3;
+  double length = 4;
 }
 
 message LoftSketchRequest {
