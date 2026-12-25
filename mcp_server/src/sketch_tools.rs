@@ -86,6 +86,11 @@ pub enum SketchShape {
     Polygon,
     /// By `center`, major_radius_mm and minor_radius_mm.
     Ellipse,
+    /// SolidWorks sketch text: `text` from its lower-left corner at `start` (default: the sketch
+    /// origin), height_mm tall (capitals) in `font`. extrude_sketch makes it a boss or cut, each
+    /// letter a body; it refuses text inside another closed profile of the sketch, so engrave a
+    /// face with text in its own sketch `on` it.
+    Text,
     /// width_mm x height_mm round `center`, width along sketch X, with width and height
     /// dimensions; always a new 2D sketch.
     Rectangle,
@@ -102,6 +107,7 @@ impl SketchShape {
             SketchShape::Slot => "slot",
             SketchShape::Polygon => "polygon",
             SketchShape::Ellipse => "ellipse",
+            SketchShape::Text => "text",
             SketchShape::Rectangle => "rectangle",
         }
     }
@@ -120,7 +126,7 @@ pub struct SketchParams {
     /// face); arc, slot: the center of the arc.
     #[serde(default)]
     pub center: Option<Point>,
-    /// arc: where it starts; slot: one end's center.
+    /// arc: where it starts; slot: one end's center; text: its lower-left corner.
     #[serde(default)]
     pub start: Option<Point>,
     /// arc, slot: the other end. With `center` only its direction from the center counts.
@@ -141,9 +147,16 @@ pub struct SketchParams {
     /// slot (twice the end radius), rectangle.
     #[serde(default)]
     pub width_mm: Option<f64>,
-    /// rectangle. Defaults to width_mm: a square.
+    /// rectangle. Defaults to width_mm: a square. text: the character height (default: the
+    /// document font's).
     #[serde(default)]
     pub height_mm: Option<f64>,
+    /// text: what to write.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// text: the typeface, e.g. "Arial" (default: the document font's).
+    #[serde(default)]
+    pub font: Option<String>,
     /// polygon: 3 to 40.
     #[serde(default)]
     pub sides: Option<i32>,
@@ -177,8 +190,10 @@ impl SketchParams {
     /// Refuses parameters the shape doesn't take, rather than ignoring them.
     pub fn check_applies(&self) -> Result<(), McpError> {
         use SketchShape::*;
-        let all_but_rectangle = &[Line, Circle, Arc, Spline, Point, Slot, Polygon, Ellipse][..];
-        let given: [(&str, bool, &[SketchShape]); 21] = [
+        let all_but_rectangle = &[
+            Line, Circle, Arc, Spline, Point, Slot, Polygon, Ellipse, Text,
+        ][..];
+        let given: [(&str, bool, &[SketchShape]); 23] = [
             ("points", self.points.is_some(), &[Line, Spline, Point]),
             ("closed", self.closed, &[Line, Spline]),
             (
@@ -186,14 +201,16 @@ impl SketchParams {
                 self.center.is_some(),
                 &[Circle, Arc, Slot, Polygon, Ellipse, Rectangle],
             ),
-            ("start", self.start.is_some(), &[Arc, Slot]),
+            ("start", self.start.is_some(), &[Arc, Slot, Text]),
             ("end", self.end.is_some(), &[Arc, Slot]),
             ("through", self.through.is_some(), &[Arc, Slot]),
             ("clockwise", self.clockwise, &[Arc, Slot]),
             ("radius_mm", self.radius_mm.is_some(), &[Circle]),
             ("diameter_mm", self.diameter_mm.is_some(), &[Circle]),
             ("width_mm", self.width_mm.is_some(), &[Slot, Rectangle]),
-            ("height_mm", self.height_mm.is_some(), &[Rectangle]),
+            ("height_mm", self.height_mm.is_some(), &[Rectangle, Text]),
+            ("text", self.text.is_some(), &[Text]),
+            ("font", self.font.is_some(), &[Text]),
             ("sides", self.sides.is_some(), &[Polygon]),
             (
                 "corner_radius_mm",
@@ -266,6 +283,7 @@ impl SketchParams {
             SketchShape::Slot => self.slot_entity(points),
             SketchShape::Polygon => self.polygon_entity(points),
             SketchShape::Ellipse => self.ellipse_entity(points),
+            SketchShape::Text => self.text_entity(points),
             SketchShape::Rectangle => unreachable!("a rectangle is its own request"),
         }
     }
@@ -558,6 +576,32 @@ impl SketchParams {
         Ok((
             self.one(geometry),
             format!("an ellipse of {major} x {minor} mm radii"),
+        ))
+    }
+
+    /// Sketch text from its lower-left corner.
+    fn text_entity(
+        &self,
+        points: &mut PointConverter,
+    ) -> Result<(Vec<proto::SketchEntity>, String), McpError> {
+        let text = self.needs(&self.text, "text")?;
+        if text.trim().is_empty() {
+            return Err(McpError::invalid_params("text is empty", None));
+        }
+        let height = match self.height_mm {
+            Some(h) => positive_mm(h)?,
+            None => 0.0,
+        };
+        let start = points.convert(self.start.as_deref().unwrap_or(&[0.0, 0.0]), "start")?;
+        let geometry = proto::sketch_entity::Geometry::Text(proto::SketchText {
+            position: Some(start),
+            text: text.clone(),
+            height,
+            font: self.font.clone().unwrap_or_default(),
+        });
+        Ok((
+            self.one(geometry),
+            format!("the text {text:?} (extrude_sketch takes it as it is; not counted below)"),
         ))
     }
 }
@@ -1299,6 +1343,15 @@ mod tests {
         assert!(!ok(
             serde_json::json!({"shape": "slot", "start": [0, 0], "end": [1, 0], "width_mm": 1, "sketch_3d": true})
         ));
+        assert!(ok(
+            serde_json::json!({"shape": "text", "text": "A", "start": [1, 2], "height_mm": 5, "font": "Arial"})
+        ));
+        assert!(!ok(
+            serde_json::json!({"shape": "text", "text": "A", "construction": true})
+        ));
+        assert!(!ok(
+            serde_json::json!({"shape": "circle", "radius_mm": 1, "font": "Arial"})
+        ));
 
         // What a shape needs, it asks for by name.
         let p = sketch_params(serde_json::json!({"shape": "polygon", "center": [0, 0]}));
@@ -1309,6 +1362,20 @@ mod tests {
         );
         let (entities, what) = p.entities(&mut PointConverter::default()).unwrap();
         assert_eq!((entities.len(), what.as_str()), (3, "3 lines"));
+
+        // Text: mm to meters, at the origin unless placed, the document font unless sized.
+        let p = sketch_params(serde_json::json!({"shape": "text", "text": "AB", "height_mm": 5}));
+        let (entities, _) = p.entities(&mut PointConverter::default()).unwrap();
+        let Some(proto::sketch_entity::Geometry::Text(t)) = &entities[0].geometry else {
+            panic!("not text: {entities:?}");
+        };
+        let at = t.position.unwrap();
+        assert_eq!(
+            (at.x, at.y, t.height, t.font.as_str()),
+            (0.0, 0.0, 0.005, "")
+        );
+        let p = sketch_params(serde_json::json!({"shape": "text", "text": " "}));
+        assert!(p.entities(&mut PointConverter::default()).is_err());
     }
 
     #[test]
