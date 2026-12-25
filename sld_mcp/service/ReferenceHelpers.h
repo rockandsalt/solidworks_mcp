@@ -39,6 +39,10 @@ namespace sld_mcp::service
 	grpc::Status ResolvePick(IModelDoc2* doc, IModelDocExtension* ext, const sld_mcp::v1::GeometryRef& ref,
 		Pick& out);
 
+	// Whether a pick is a sketch line, a straight edge or a reference axis, to
+	// turn about or move along; `label` ("axis") prefixes the error.
+	grpc::Status CheckLine(const Pick& pick, const std::string& label);
+
 	// Adds a pick to the selection with `mark` (the role SolidWorks reads it in).
 	bool SelectPick(IModelDocExtension* ext, ISelectData* data, const Pick& pick, long mark);
 

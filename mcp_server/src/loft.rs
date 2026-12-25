@@ -5,6 +5,7 @@ use rmcp::{ErrorData as McpError, schemars};
 use serde::Deserialize;
 
 use crate::addin::proto;
+use crate::bodies;
 use crate::inspect::Kind;
 
 fn invalid(message: impl Into<String>) -> McpError {
@@ -33,6 +34,10 @@ pub struct LoftParams {
     /// Remove material instead (cut-loft); the loft must pass through material.
     #[serde(default)]
     pub cut: bool,
+    /// Not for cuts: join the bodies it touches (SolidWorks' default). false makes a separate
+    /// body, e.g. a tool for combine_bodies. Defaults to true.
+    #[serde(default)]
+    pub merge: Option<bool>,
 }
 
 /// More than any loft needs (the add-in's limits).
@@ -107,6 +112,7 @@ pub fn request(params: &LoftParams, cut: bool) -> Result<proto::LoftSketchReques
         start_normal: params.start_normal,
         end_normal: params.end_normal,
         cut,
+        separate_body: bodies::separate_body(params.merge, cut)?,
     })
 }
 
@@ -138,7 +144,7 @@ pub fn reply_text(request: &proto::LoftSketchRequest, reply: &proto::LoftSketchR
         (false, false) => "",
     };
     format!(
-        "created {} by {} through {}{guides}{closed}{tangency}.",
+        "created {} by {} through {}{guides}{closed}{tangency}{}.",
         reply.feature_name,
         if request.cut {
             "cutting a loft"
@@ -146,6 +152,7 @@ pub fn reply_text(request: &proto::LoftSketchRequest, reply: &proto::LoftSketchR
             "lofting"
         },
         list(&request.profiles),
+        bodies::separate_text(Some(!request.separate_body)),
     )
 }
 
@@ -161,6 +168,7 @@ mod tests {
             start_normal: false,
             end_normal: false,
             cut: false,
+            merge: None,
         }
     }
 

@@ -56,7 +56,7 @@ service SolidWorks {
   rpc AddSketchEntities(AddSketchEntitiesRequest) returns (AddSketchEntitiesResponse);
 
   // Extrudes a closed sketch of the active part into a boss (adds material,
-  // merging with any existing body) with a blind end condition.
+  // merging with any existing body unless separate_body) with a blind end condition.
   // Fails with FAILED_PRECONDITION if the active document isn't a part, a
   // sketch is open for editing, or there is no sketch to extrude; and with
   // NOT_FOUND if a named sketch doesn't exist.
@@ -136,6 +136,19 @@ service SolidWorks {
   // FAILED_PRECONDITION when SolidWorks won't make the feature (nothing is
   // left behind then).
   rpc MirrorFeatures(MirrorFeaturesRequest) returns (MirrorFeaturesResponse);
+
+  // Whole bodies of the active part: joins, subtracts or intersects them
+  // (IFeatureManager::InsertCombineFeature); cuts them in pieces that stay in
+  // the part (PreSplitBody2 / PostSplitBody2); moves, turns or copies them
+  // (InsertMoveCopyBody2). Same preconditions as ExtrudeSketch;
+  // INVALID_ARGUMENT for a bad combination of fields or ids that aren't
+  // bodies, NOT_FOUND for stale ids or unknown names, FAILED_PRECONDITION when
+  // SolidWorks won't make the feature, it would change nothing, or a body to
+  // subtract or split isn't reached (nothing is left behind then, except piece
+  // files of a failed split, which the error names).
+  rpc CombineBodies(CombineBodiesRequest) returns (BodyFeatureResponse);
+  rpc SplitBodies(SplitBodiesRequest) returns (BodyFeatureResponse);
+  rpc MoveCopyBodies(MoveCopyBodiesRequest) returns (BodyFeatureResponse);
 
   // Mirrors segments and points of a 2D sketch of the active part about a
   // line of the same sketch (IModelDoc2::SketchMirror): the copies get
@@ -1316,6 +1329,9 @@ message ExtrudeSketchRequest {
   // Cuts only: go through the whole part; `depth` and `mid_plane` are
   // ignored.
   bool through_all = 6;
+  // Not for cuts: make a body of its own instead of merging with the bodies
+  // it touches.
+  bool separate_body = 7;
 }
 
 message ExtrudeSketchResponse {
@@ -1348,6 +1364,9 @@ message RevolveSketchRequest {
   bool mid_plane = 5;
   // Remove material (cut-revolve) instead of adding it.
   bool cut = 6;
+  // Not for cuts: make a body of its own instead of merging with the bodies
+  // it touches.
+  bool separate_body = 7;
 }
 
 message RevolveSketchResponse {
@@ -1383,6 +1402,9 @@ message SweepSketchRequest {
   double twist_angle = 4;
   // Remove material (cut-sweep) instead of adding it.
   bool cut = 5;
+  // Not for cuts: make a body of its own instead of merging with the bodies
+  // it touches.
+  bool separate_body = 6;
 }
 
 message SweepSketchResponse {
@@ -1464,6 +1486,9 @@ message LoftSketchRequest {
   bool end_normal = 5;
   // Remove material (cut-loft) instead of adding it.
   bool cut = 6;
+  // Not for cuts: make a body of its own instead of merging with the bodies
+  // it touches.
+  bool separate_body = 7;
 }
 
 message LoftSketchResponse {
@@ -1612,6 +1637,74 @@ message MirrorFeaturesResponse {
   string plane = 3;
   // Solid bodies in the part afterwards.
   int32 body_count = 4;
+}
+
+enum CombineOperation {
+  COMBINE_OPERATION_UNSPECIFIED = 0;
+  COMBINE_OPERATION_ADD = 1;
+  COMBINE_OPERATION_SUBTRACT = 2;
+  COMBINE_OPERATION_COMMON = 3;
+}
+
+message CombineBodiesRequest {
+  CombineOperation operation = 1;
+  // By persist_id from InspectModel: at least 2 to add or intersect, at least
+  // 1 to subtract from `main_body`.
+  repeated bytes bodies = 2;
+  // Subtract only (and needed there): the body that is cut.
+  bytes main_body = 3;
+}
+
+message SplitBodiesRequest {
+  // What to split with, one of the three. A face, a reference plane or a
+  // default plane:
+  GeometryRef surface = 1;
+  // Or a sketch by feature-tree name, cutting along its normal both ways.
+  string sketch_name = 2;
+  // By persist_id from InspectModel. Empty: every solid body that gets cut.
+  repeated bytes bodies = 3;
+  // Or a surface body, by persist_id from InspectModel.
+  bytes surface_body = 4;
+  // Not empty: also save each piece as a part file linked to this part,
+  // "<part> <n>.SLDPRT" in this folder (absolute path, must exist).
+  // SolidWorks then saves this part's own file too. FAILED_PRECONDITION if
+  // the part has no file yet or is read-only, ALREADY_EXISTS if a piece's
+  // file is there.
+  string save_folder = 5;
+}
+
+message MoveCopyBodiesRequest {
+  // By persist_id from InspectModel; at least one.
+  repeated bytes bodies = 1;
+  // One kind of motion: `translate`, `rotate`, `along`, or `from_point` with
+  // `to_point`.
+  // Meters, model axes.
+  Vec3 translate = 2;
+  // Radians about the directions of the model axes through
+  // `rotation_center`, applied z, then y, then x.
+  Vec3 rotate = 3;
+  // Meters, model space.
+  Vec3 rotation_center = 4;
+  // 0: move the bodies themselves. Else leave them and make this many copies,
+  // each a step further (in place without a motion). At most 500 new bodies.
+  int32 copies = 5;
+  // A sketch line, straight edge or reference axis to move along, from its
+  // start to its end by `distance` (meters; negative: the other way).
+  GeometryRef along = 6;
+  double distance = 7;
+  // Vertices or sketch points: move by the step from one to the other.
+  GeometryRef from_point = 8;
+  GeometryRef to_point = 9;
+}
+
+message BodyFeatureResponse {
+  // Feature-tree name of the new feature, e.g. "Combine1", "Split1",
+  // "Body-Move/Copy1".
+  string feature_name = 1;
+  // Solid bodies in the part afterwards.
+  int32 body_count = 2;
+  // SplitBodies with a save_folder: the files, that of "Split1[1]" first.
+  repeated string saved_files = 3;
 }
 
 message MirrorSketchEntitiesRequest {

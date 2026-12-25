@@ -55,7 +55,8 @@ claude mcp add solidworks-drawing -- "C:\Program Files\SolidWorks MCP\mcp_server
 - **Sketches**: lines, arcs, circles, splines, slots, polygons, ellipses, text;
   trim, extend, offset, mirror, pattern; dimensions and relations.
 - **Features**: extrude, revolve, sweep, loft (boss and cut), Hole Wizard,
-  fillet, chamfer, shell, rib, draft, mirror and patterns; edit, reorder,
+  fillet, chamfer, shell, rib, draft, mirror and patterns; combine, split,
+  move and copy bodies; edit, reorder,
   suppress, roll back or delete them.
 - **Reference geometry**: planes, axes, points, coordinate systems.
 - **Assemblies**: insert, replace, fix and move components; mates and their

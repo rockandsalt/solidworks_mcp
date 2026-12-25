@@ -86,6 +86,18 @@ public:
 		const sld_mcp::v1::MirrorFeaturesRequest* request,
 		sld_mcp::v1::MirrorFeaturesResponse* response) override;
 
+	grpc::Status CombineBodies(grpc::ServerContext* context,
+		const sld_mcp::v1::CombineBodiesRequest* request,
+		sld_mcp::v1::BodyFeatureResponse* response) override;
+
+	grpc::Status SplitBodies(grpc::ServerContext* context,
+		const sld_mcp::v1::SplitBodiesRequest* request,
+		sld_mcp::v1::BodyFeatureResponse* response) override;
+
+	grpc::Status MoveCopyBodies(grpc::ServerContext* context,
+		const sld_mcp::v1::MoveCopyBodiesRequest* request,
+		sld_mcp::v1::BodyFeatureResponse* response) override;
+
 	grpc::Status MirrorSketchEntities(grpc::ServerContext* context,
 		const sld_mcp::v1::MirrorSketchEntitiesRequest* request,
 		sld_mcp::v1::MirrorSketchEntitiesResponse* response) override;

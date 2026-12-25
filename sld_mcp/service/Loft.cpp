@@ -138,6 +138,8 @@ grpc::Status SolidWorksService::LoftSketch(grpc::ServerContext* context,
 {
 	// Validate before touching SolidWorks.
 	const bool cut = request->cut();
+	if (cut && request->separate_body())
+		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "separate_body doesn't apply to cuts");
 	const bool closed = request->closed();
 	const int profileCount = request->profiles_size();
 	if (profileCount < 2)
@@ -264,7 +266,7 @@ grpc::Status SolidWorksService::LoftSketch(grpc::ServerContext* context,
 				0.0,               // Thickness1
 				0.0,               // Thickness2
 				0,                 // ThinType (not thin)
-				VARIANT_TRUE,      // Merge with existing bodies
+				request->separate_body() ? VARIANT_FALSE : VARIANT_TRUE, // Merge with existing bodies
 				VARIANT_TRUE,      // UseFeatScope
 				VARIANT_TRUE,      // UseAutoSelect: all bodies in scope
 				swGuideCurveInfluenceNextGuide, // GuideCurveInfluence (the UI's default)

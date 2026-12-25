@@ -5,6 +5,7 @@ use rmcp::{ErrorData as McpError, schemars};
 use serde::Deserialize;
 
 use crate::addin::proto;
+use crate::bodies;
 use crate::inspect::{IdRegistry, Kind};
 use crate::refgeom::{self, Shape};
 use crate::sketch;
@@ -25,6 +26,10 @@ pub struct RevolveParams {
     /// Remove material instead (cut-revolve).
     #[serde(default)]
     pub cut: bool,
+    /// Not for cuts: join the bodies it touches (SolidWorks' default). false makes a separate
+    /// body, e.g. a tool for combine_bodies. Defaults to true.
+    #[serde(default)]
+    pub merge: Option<bool>,
     /// The sketch, e.g. "Sketch1". Defaults to the newest sketch no feature uses yet.
     #[serde(default)]
     pub sketch_name: Option<String>,
@@ -91,6 +96,7 @@ pub fn request(
         reverse_direction: params.reverse_direction,
         mid_plane: params.mid_plane,
         cut,
+        separate_body: bodies::separate_body(params.merge, cut)?,
     })
 }
 
@@ -124,10 +130,11 @@ pub fn reply_text(
         ""
     };
     format!(
-        "created {} by {} {} {angle_deg} degrees{how} about {axis}.{flipped}",
+        "created {} by {} {} {angle_deg} degrees{how} about {axis}{}.{flipped}",
         reply.feature_name,
         if cut { "cutting with" } else { "revolving" },
         reply.sketch_name,
+        bodies::separate_text(params.merge),
     )
 }
 
@@ -146,6 +153,7 @@ mod tests {
             axis: axis.map(Into::into),
             angle_deg,
             cut: false,
+            merge: None,
             sketch_name: None,
             reverse_direction: false,
             mid_plane: false,

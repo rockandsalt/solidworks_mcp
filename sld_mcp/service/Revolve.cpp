@@ -31,48 +31,6 @@ namespace
 		}
 		return lines;
 	}
-
-	// Whether a resolved reference can be an axis of revolution: a sketch
-	// line, a straight edge or a reference axis.
-	grpc::Status CheckAxis(const Pick& pick)
-	{
-		const auto notAnAxis = [&](const std::string& why) {
-			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
-				"axis: " + pick.what + " " + why +
-				" -- give a sketch line (e.g. a centerline), a straight edge or a reference axis");
-		};
-		switch (pick.kind)
-		{
-		case Pick::SketchSegment:
-		{
-			const ATL::CComQIPtr<ISketchSegment> segment(pick.obj.p);
-			long type = -1;
-			if (!segment || FAILED(segment->GetType(&type)) || type != swSketchLINE)
-				return notAnAxis("isn't a line");
-			return grpc::Status::OK;
-		}
-		case Pick::Entity:
-		{
-			const ATL::CComQIPtr<IEdge> edge(pick.obj.p);
-			if (!edge)
-				return notAnAxis("isn't an edge");
-			ATL::CComPtr<ICurve> curve;
-			VARIANT_BOOL line = VARIANT_FALSE;
-			if (FAILED(edge->IGetCurve(&curve)) || !curve || FAILED(curve->IsLine(&line)) || !line)
-				return notAnAxis("isn't straight");
-			return grpc::Status::OK;
-		}
-		case Pick::Feature:
-		{
-			const ATL::CComQIPtr<IFeature> feature(pick.obj.p);
-			if (!feature || FeatureTypeName(feature) != "RefAxis")
-				return notAnAxis("isn't a reference axis");
-			return grpc::Status::OK;
-		}
-		default:
-			return notAnAxis("is a point");
-		}
-	}
 }
 
 grpc::Status SolidWorksService::RevolveSketch(grpc::ServerContext* context,
@@ -81,6 +39,8 @@ grpc::Status SolidWorksService::RevolveSketch(grpc::ServerContext* context,
 {
 	// Validate before touching SolidWorks.
 	const bool cut = request->cut();
+	if (cut && request->separate_body())
+		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "separate_body doesn't apply to cuts");
 	const double angle = request->angle();
 	if (!std::isfinite(angle) || angle <= 0.0 || angle > (2 * M_PI) + 1e-9)
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "angle must be more than 0 and at most 360 degrees");
@@ -138,7 +98,7 @@ grpc::Status SolidWorksService::RevolveSketch(grpc::ServerContext* context,
 			axis.marks.push_back(kAxisMark);
 			SetItemRef(centerlines.front(), PersistIdOf(ext, sketch), response->mutable_axis_item());
 		}
-		if (grpc::Status status = CheckAxis(axis.picks.front()); !status.ok())
+		if (grpc::Status status = CheckLine(axis.picks.front(), "axis"); !status.ok())
 			return status;
 
 		ATL::CComPtr<IFeatureManager> featureManager;
@@ -190,7 +150,7 @@ grpc::Status SolidWorksService::RevolveSketch(grpc::ServerContext* context,
 				0,                 // ThinType (not thin)
 				0.0,               // ThinThickness1
 				0.0,               // ThinThickness2
-				VARIANT_TRUE,      // Merge with existing bodies
+				request->separate_body() ? VARIANT_FALSE : VARIANT_TRUE, // Merge with existing bodies
 				VARIANT_TRUE,      // UseFeatScope
 				VARIANT_TRUE,      // UseAutoSelect: all bodies in scope
 				&revolve);

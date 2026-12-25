@@ -5,6 +5,7 @@ use rmcp::{ErrorData as McpError, schemars};
 use serde::Deserialize;
 
 use crate::addin::proto;
+use crate::bodies;
 use crate::inspect::{Kind, MM_PER_M};
 
 fn invalid(message: impl Into<String>) -> McpError {
@@ -31,6 +32,10 @@ pub struct SweepParams {
     /// Remove material instead (cut-sweep); the profile must overlap the part somewhere.
     #[serde(default)]
     pub cut: bool,
+    /// Not for cuts: join the bodies it touches (SolidWorks' default). false makes a separate
+    /// body, e.g. a tool for combine_bodies. Defaults to true.
+    #[serde(default)]
+    pub merge: Option<bool>,
 }
 
 /// More turns than anyone means.
@@ -84,6 +89,7 @@ pub fn request(params: &SweepParams, cut: bool) -> Result<proto::SweepSketchRequ
         circle_diameter,
         twist_angle: twist_deg.to_radians(),
         cut,
+        separate_body: bodies::separate_body(params.merge, cut)?,
     })
 }
 
@@ -98,10 +104,11 @@ pub fn reply_text(params: &SweepParams, reply: &proto::SweepSketchResponse, cut:
         _ => String::new(),
     };
     format!(
-        "created {} by {} {profile} along {}{twist}.",
+        "created {} by {} {profile} along {}{twist}{}.",
         reply.feature_name,
         if cut { "cutting with" } else { "sweeping" },
         reply.path,
+        bodies::separate_text(params.merge),
     )
 }
 
@@ -116,6 +123,7 @@ mod tests {
             circle_diameter_mm: None,
             twist_deg: None,
             cut: false,
+            merge: None,
         }
     }
 

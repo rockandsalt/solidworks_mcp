@@ -203,6 +203,8 @@ grpc::Status SolidWorksService::SweepSketch(grpc::ServerContext* context,
 {
 	// Validate before touching SolidWorks.
 	const bool cut = request->cut();
+	if (cut && request->separate_body())
+		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "separate_body doesn't apply to cuts");
 	const double diameter = request->circle_diameter();
 	const double twist = request->twist_angle();
 	const bool circular = diameter != 0.0;
@@ -330,7 +332,7 @@ grpc::Status SolidWorksService::SweepSketch(grpc::ServerContext* context,
 				0.0,               // Thickness2
 				0,                 // ThinType (not thin)
 				swTangencyNone,    // PathAlign
-				VARIANT_TRUE,      // Merge with existing bodies
+				request->separate_body() ? VARIANT_FALSE : VARIANT_TRUE, // Merge with existing bodies
 				VARIANT_TRUE,      // UseFeatScope
 				VARIANT_TRUE,      // UseAutoSelect: all bodies in scope
 				twist,             // TwistAngle

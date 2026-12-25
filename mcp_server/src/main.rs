@@ -1,5 +1,6 @@
 mod addin;
 mod assembly;
+mod bodies;
 mod center_mark;
 mod clearance;
 mod component;
@@ -156,6 +157,10 @@ struct ExtrudeSketchParams {
     /// Remove material instead (cut-extrude).
     #[serde(default)]
     cut: bool,
+    /// Not for cuts: join the bodies it touches (SolidWorks' default). false makes a separate
+    /// body, e.g. a tool for combine_bodies. Defaults to true.
+    #[serde(default)]
+    merge: Option<bool>,
     /// Cuts: through the whole part instead of to a depth.
     #[serde(default)]
     through_all: bool,
@@ -877,9 +882,10 @@ impl SolidWorksTools {
 
     #[tool(
         description = "Extrude a closed sketch of the active part into a solid, merging with any \
-                       body, or with cut=true remove material to a depth or through_all. A cut \
-                       goes against the sketch normal (into the part, for a sketch on its face); \
-                       if that removes nothing it goes the other way and says so."
+                       body it touches (unless merge=false), or with cut=true remove material to \
+                       a depth or through_all. A cut goes against the sketch normal (into the \
+                       part, for a sketch on its face); if that removes nothing it goes the other \
+                       way and says so."
     )]
     async fn extrude_sketch(
         &self,
@@ -891,6 +897,7 @@ impl SolidWorksTools {
                 None,
             ));
         }
+        let separate_body = bodies::separate_body(params.merge, params.cut)?;
         let depth_mm = match (params.through_all, params.depth_mm) {
             (true, _) => 0.0,
             (false, Some(d)) if d.is_finite() && d > 0.0 => d,
@@ -920,6 +927,7 @@ impl SolidWorksTools {
             mid_plane: params.mid_plane,
             cut: params.cut,
             through_all: params.through_all,
+            separate_body,
         };
         let result = self
             .addin
@@ -944,8 +952,9 @@ impl SolidWorksTools {
                 " It cut along the sketch normal (reversed): against it there was nothing to remove.",
             ),
         };
+        let separate = bodies::separate_text(params.merge);
         Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-            "created {} by {verb} {} {how}.{flipped}{}",
+            "created {} by {verb} {} {how}{separate}.{flipped}{}",
             result.feature_name,
             result.sketch_name,
             sketch_status_note(&result.sketch_name, result.sketch_status())
@@ -1143,6 +1152,95 @@ impl SolidWorksTools {
             .map_err(|status| self.addin_error(status))?;
         Ok(CallToolResult::success(vec![ContentBlock::text(
             draft::reply_text(&params, &reply),
+        )]))
+    }
+
+    #[tool(
+        description = "Boolean of solid bodies of the active part: add (join into one), subtract \
+                       (cut bodies out of main_body, e.g. a cavity or a mating pocket) or common \
+                       (keep the overlap). The bodies are used up: copy one first with \
+                       move_copy_bodies to keep it."
+    )]
+    async fn combine_bodies(
+        &self,
+        Parameters(params): Parameters<bodies::CombineParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let request = {
+            let ids = self
+                .ids
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            bodies::combine_request(&ids, &params)?
+        };
+        let reply = self.addin.combine_bodies(request).await.map_err(|status| {
+            feature_text::with_legend(
+                self.addin_error(status),
+                "body",
+                &bodies::given(&params.bodies),
+            )
+        })?;
+        Ok(CallToolResult::success(vec![ContentBlock::text(
+            bodies::combine_text(&params, &reply),
+        )]))
+    }
+
+    #[tool(
+        description = "Split solid bodies of the active part into separate bodies with a plane, \
+                       face, surface body or sketch, e.g. to print a big part in pieces. All the \
+                       pieces stay in the part; save_folder also writes each to a part file."
+    )]
+    async fn split_bodies(
+        &self,
+        Parameters(params): Parameters<bodies::SplitParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let request = {
+            let ids = self
+                .ids
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            bodies::split_request(&ids, &params)?
+        };
+        let reply = self.addin.split_bodies(request).await.map_err(|status| {
+            feature_text::with_legend(
+                self.addin_error(status),
+                "body",
+                &bodies::given(&params.bodies),
+            )
+        })?;
+        Ok(CallToolResult::success(vec![ContentBlock::text(
+            bodies::split_text(&params, &reply),
+        )]))
+    }
+
+    #[tool(
+        description = "Move or turn whole solid bodies of the active part, or with copies make moved \
+                       copies of them. They stay separate bodies, also where they touch others \
+                       (combine_bodies joins them)."
+    )]
+    async fn move_copy_bodies(
+        &self,
+        Parameters(params): Parameters<bodies::MoveCopyParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let request = {
+            let ids = self
+                .ids
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            bodies::move_request(&ids, &params)?
+        };
+        let reply = self
+            .addin
+            .move_copy_bodies(request)
+            .await
+            .map_err(|status| {
+                feature_text::with_legend(
+                    self.addin_error(status),
+                    "body",
+                    &bodies::given(&params.bodies),
+                )
+            })?;
+        Ok(CallToolResult::success(vec![ContentBlock::text(
+            bodies::move_text(&params, &reply),
         )]))
     }
 

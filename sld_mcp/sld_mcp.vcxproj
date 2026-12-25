@@ -339,6 +339,7 @@
     <ClInclude Include="service\ReferenceHelpers.h" />
     <ClInclude Include="service\SeedHelpers.h" />
     <ClInclude Include="service\SketchHelpers.h" />
+    <ClInclude Include="service\SplitHelpers.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="dllmain.cpp">
@@ -405,6 +406,7 @@
     <ClCompile Include="service\Extrude.cpp" />
     <ClCompile Include="service\Fillet.cpp" />
     <ClCompile Include="service\Shell.cpp" />
+    <ClCompile Include="service\Bodies.cpp" />
     <ClCompile Include="service\Rib.cpp" />
     <ClCompile Include="service\Draft.cpp" />
     <ClCompile Include="service\Undo.cpp" />

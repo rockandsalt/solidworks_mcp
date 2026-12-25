@@ -146,6 +146,46 @@ namespace sld_mcp::service
 		return false;
 	}
 
+	grpc::Status CheckLine(const Pick& pick, const std::string& label)
+	{
+		const auto notALine = [&](const std::string& why) {
+			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+				label + ": " + pick.what + " " + why +
+				" -- give a sketch line (e.g. a centerline), a straight edge or a reference axis");
+		};
+		switch (pick.kind)
+		{
+		case Pick::SketchSegment:
+		{
+			const ATL::CComQIPtr<ISketchSegment> segment(pick.obj.p);
+			long type = -1;
+			if (!segment || FAILED(segment->GetType(&type)) || type != swSketchLINE)
+				return notALine("isn't a line");
+			return grpc::Status::OK;
+		}
+		case Pick::Entity:
+		{
+			const ATL::CComQIPtr<IEdge> edge(pick.obj.p);
+			if (!edge)
+				return notALine("isn't an edge");
+			ATL::CComPtr<ICurve> curve;
+			VARIANT_BOOL line = VARIANT_FALSE;
+			if (FAILED(edge->IGetCurve(&curve)) || !curve || FAILED(curve->IsLine(&line)) || !line)
+				return notALine("isn't straight");
+			return grpc::Status::OK;
+		}
+		case Pick::Feature:
+		{
+			const ATL::CComQIPtr<IFeature> feature(pick.obj.p);
+			if (!feature || FeatureTypeName(feature) != "RefAxis")
+				return notALine("isn't a reference axis");
+			return grpc::Status::OK;
+		}
+		default:
+			return notALine("is a point");
+		}
+	}
+
 	grpc::Status ResolvePick(IModelDoc2* doc, IModelDocExtension* ext, const sld_mcp::v1::GeometryRef& ref,
 		Pick& out)
 	{
