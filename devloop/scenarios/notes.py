@@ -179,6 +179,8 @@ r = mcp.call("edit_drawing_annotation", name=leader_note, height_mm=5, font="Ari
 e = entry(r.text)
 assert e["style"] == {"font": "Arial", "height_mm": 5.0, "bold": True, "justification": "center", "border": "box"}, e
 assert e["leader"] == "bent" and e["leaders"][0]["arrow"] == "dot", e
+r = mcp.call("edit_drawing_annotation", name=leader_note, font="No Such Font", expect_error=True)
+assert "isn't installed" in r.text, r.text
 r = mcp.call("edit_drawing_annotation", name=leader_note, document_font=True)
 e = entry(r.text)
 assert e["style"]["font"] == "document" and e["style"]["height_mm"] == 3.5 and "bold" not in e["style"], e

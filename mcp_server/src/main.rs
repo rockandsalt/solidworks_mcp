@@ -653,12 +653,12 @@ impl SolidWorksTools {
 
     #[tool(
         description = "Draw in a sketch of the active part: `shape` line, circle, arc, spline, \
-                       point, slot, polygon, ellipse or rectangle. Into a new sketch on `plane` or \
+                       point, slot, polygon, ellipse, text or rectangle. Into a new sketch on `plane` or \
                        `on` a planar face or reference plane, into the existing `sketch_name` \
                        (combining shapes into one profile), or a new 3D sketch (sketch_3d). Points \
                        are [x, y] in sketch or [x, y, z] in model coordinates (projected onto the \
                        sketch plane), mm. Ends that meet are joined. Reports the new entities' \
-                       ids, the sketch's closed and open contours (an extrude needs closed ones) \
+                       ids, the sketch's closed and open contours (an extrude needs closed ones or text) \
                        and its axes in model space."
     )]
     async fn sketch(

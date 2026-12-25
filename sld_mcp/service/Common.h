@@ -35,6 +35,19 @@ namespace sld_mcp::service
 
 	ATL::CComBSTR FromUtf8(const std::string& s);
 
+	bool EqualsIgnoringCase(const std::string& a, const std::string& b);
+
+	// Sets a text format's character height (meters) and typeface; 0 / empty
+	// keep what it has. Give the text its format after this, then check with
+	// CheckHeightAndFont.
+	void SetHeightAndFont(ITextFormat* format, double height, const std::string& font);
+
+	// Whether `format`, read back from the text `what`, has that height and
+	// typeface (0 / empty: not checked), and Windows has the typeface:
+	// SolidWorks takes any name and reads it back (seen 2026-12-25).
+	grpc::Status CheckHeightAndFont(ITextFormat* format, double height, const std::string& font,
+		const std::string& what);
+
 	// The active document, if it's a part or an assembly; `docType` is its
 	// swDocumentTypes_e.
 	grpc::Status GetActiveModel(ISldWorks* swApp, ATL::CComPtr<IModelDoc2>& doc, long& docType);

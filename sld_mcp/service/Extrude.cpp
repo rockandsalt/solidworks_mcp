@@ -44,7 +44,8 @@ grpc::Status SolidWorksService::ExtrudeSketch(grpc::ServerContext* context,
 			return ComError("IFeature::Name", hr);
 
 		// Informational: whether the profile is fully defined.
-		if (ATL::CComPtr<ISketch> sketchData; SketchOf(sketch, sketchData).ok())
+		ATL::CComPtr<ISketch> sketchData;
+		if (SketchOf(sketch, sketchData).ok())
 			response->set_sketch_status(SketchStatus(sketchData));
 
 		ATL::CComPtr<IFeatureManager> featureManager;
@@ -150,15 +151,17 @@ grpc::Status SolidWorksService::ExtrudeSketch(grpc::ServerContext* context,
 			return grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks wouldn't select the sketch");
 		if (!extrusion)
 		{
+			const std::string textHint = sketchData && HasSketchText(sketchData)
+				? "; its text can't be inside another closed profile (give the text its own sketch)" : "";
 			if (cut)
 				return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
 					"SolidWorks couldn't cut with " + ToUtf8(sketchName) +
 					" -- the sketch must contain a closed, non-self-intersecting profile, and the cut "
 					"must pass through material" +
-					std::string(midPlane || reverse ? "" : " (tried both directions)"));
+					std::string(midPlane || reverse ? "" : " (tried both directions)") + textHint);
 			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
 				"SolidWorks couldn't extrude " + ToUtf8(sketchName) +
-				" -- the sketch must contain a closed, non-self-intersecting profile");
+				" -- the sketch must contain a closed, non-self-intersecting profile" + textHint);
 		}
 
 		ATL::CComBSTR featureName;

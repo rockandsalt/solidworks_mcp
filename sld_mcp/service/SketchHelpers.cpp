@@ -840,6 +840,14 @@ namespace sld_mcp::service
 		return grpc::Status::OK;
 	}
 
+	bool HasSketchText(ISketch* sketch)
+	{
+		SketchItems items;
+		items.Load(sketch);
+		return std::any_of(items.All().begin(), items.All().end(),
+			[](const SketchItems::Entry& e) { return !e.point && e.type == swSketchTEXT; });
+	}
+
 	void DeleteDrawnEntities(IModelDoc2* doc, const std::vector<ATL::CComPtr<IDispatch>>& entities)
 	{
 		doc->ClearSelection2(VARIANT_TRUE);

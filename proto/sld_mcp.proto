@@ -45,7 +45,7 @@ service SolidWorks {
   // a sketch is already open for editing.
   rpc CreateRectangleSketch(CreateRectangleSketchRequest) returns (CreateRectangleSketchResponse);
 
-  // Draws lines, circles, arcs, splines and/or points into a sketch of the
+  // Draws lines, circles, arcs, splines, points and/or text into a sketch of the
   // active part -- a new one on a plane or face, a new 3D one, or an existing
   // one by name (2D or 3D; a 3D sketch takes no circles and only 3-point arcs)
   // -- then closes the sketch. Coincident end points are merged, so a chain
@@ -1188,6 +1188,7 @@ message SketchEntity {
     SketchSlot slot = 7;
     SketchPolygon polygon = 8;
     SketchEllipse ellipse = 9;
+    SketchText text = 10;
   }
 }
 
@@ -1259,6 +1260,18 @@ message SketchEllipse {
   double angle = 4;
 }
 
+// Native sketch text (IModelDoc2::InsertSketchText): character outlines a
+// boss or cut extrude takes, each letter its own region. 2D sketches only;
+// never construction. One segment in `items`; not counted in `contours`.
+// Extruding the whole sketch fails if the text lies inside another closed
+// profile of it.
+message SketchText {
+  Vec3 position = 1;  // insertion point: the lower-left corner of the text
+  string text = 2;    // one line, 1 to 200 characters
+  double height = 3;  // character height, meters; 0 keeps the document font's
+  string font = 4;    // an installed typeface, e.g. "Arial"; empty keeps the document font's
+}
+
 message AddSketchEntitiesResponse {
   // Feature-tree name of the sketch drawn into.
   string sketch_name = 1;
@@ -1276,6 +1289,8 @@ message AddSketchEntitiesResponse {
   repeated SketchItem items = 6;
   // The sketch is a 3D sketch: `frame` is unset, positions are model space.
   bool is_3d = 7;
+  // The whole sketch has text, which `contours` doesn't count.
+  bool has_text = 8;
 }
 
 // Chains of connected segments in a sketch. Boss/cut extrusions need

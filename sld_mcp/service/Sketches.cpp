@@ -15,6 +15,9 @@ namespace
 
 	constexpr int kMaxSplinePoints = 1000;
 
+	// 200 characters (the MCP server's limit) of up to 4 UTF-8 bytes.
+	constexpr size_t kMaxTextBytes = 800;
+
 	// Points closer than this (meters) count as the same point.
 	constexpr double kSketchTolerance = 1e-9;
 
@@ -170,8 +173,25 @@ namespace
 				return invalid("an ellipse's angle must be finite");
 			return grpc::Status::OK;
 		}
+		case Entity::kText:
+		{
+			const auto& text = entity.text();
+			if (!point(text.has_position(), text.position()))
+				return invalid("text needs a finite position");
+			if (text.text().empty())
+				return invalid("text needs some text");
+			if (text.text().size() > kMaxTextBytes)
+				return invalid("text can have at most 200 characters");
+			if (std::any_of(text.text().begin(), text.text().end(), [](unsigned char c) { return c < 0x20 || c == 0x7F; }))
+				return invalid("text must be one line, without control characters");
+			if (!std::isfinite(text.height()) || text.height() < 0)
+				return invalid("text height must be positive, or 0 for the document font's");
+			if (entity.construction())
+				return invalid("text can't be construction geometry");
+			return grpc::Status::OK;
+		}
 		default:
-			return invalid("an entity has no geometry (line, circle, arc, spline, point, slot, polygon or ellipse)");
+			return invalid("an entity has no geometry (line, circle, arc, spline, point, slot, polygon, ellipse or text)");
 		}
 	}
 
@@ -300,10 +320,56 @@ namespace
 		return grpc::Status::OK;
 	}
 
+	// Sketch text, appended to `created` as soon as it exists, so a failure
+	// after that takes it back.
+	grpc::Status DrawSketchText(IModelDoc2* doc, const SketchPointMapper& map, const sld_mcp::v1::SketchText& request,
+		std::vector<ATL::CComPtr<IDispatch>>& created)
+	{
+		if (map.is3D)
+			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+				"a 3D sketch can't take text (it wouldn't know which way to face)");
+		double p[3];
+		if (!map(request.position(), p))
+			return grpc::Status(grpc::StatusCode::INTERNAL, "couldn't map a point into the sketch's coordinates");
+		// Text follows a selected curve, and an entity just drawn stays selected.
+		doc->ClearSelection2(VARIANT_TRUE);
+		ATL::CComPtr<IDispatch> textDisp;
+		const HRESULT hr = doc->InsertSketchText(p[0], p[1], 0.0, FromUtf8(request.text()),
+			swTextJustificationLeft,
+			0,    // FlipDirection
+			0,    // HorizontalMirror
+			100,  // WidthFactor, percent
+			100,  // SpaceBetweenChars, percent
+			&textDisp);
+		if (FAILED(hr))
+			return ComError("IModelDoc2::InsertSketchText", hr);
+		const ATL::CComQIPtr<ISketchText> text(textDisp.p);
+		if (!text)
+			return grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks didn't create the text");
+		created.emplace_back(textDisp.p);
+		if (request.height() == 0 && request.font().empty())
+			return grpc::Status::OK;
+
+		ATL::CComPtr<IDispatch> formatDisp;
+		text->GetTextFormat(&formatDisp);
+		const ATL::CComQIPtr<ITextFormat> format(formatDisp.p);
+		if (!format)
+			return grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks gave no text format for the text");
+		SetHeightAndFont(format, request.height(), request.font());
+		VARIANT_BOOL ok = VARIANT_FALSE;
+		if (FAILED(text->SetTextFormat(VARIANT_FALSE, formatDisp, &ok)) || !ok)
+			return grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks didn't take the text's height or font");
+		ATL::CComPtr<IDispatch> afterDisp;
+		text->GetTextFormat(&afterDisp);
+		const ATL::CComQIPtr<ITextFormat> after(afterDisp.p);
+		return CheckHeightAndFont(after, request.height(), request.font(), "the text");
+	}
+
 	// Draws one (validated) entity into the open sketch and appends what was
-	// created: ISketchSegments, or an ISketchPoint for points.
-	grpc::Status DrawSketchEntity(ISketch* sketch, ISketchManager* sketchManager, const SketchPointMapper& map,
-		const sld_mcp::v1::SketchEntity& entity, std::vector<ATL::CComPtr<IDispatch>>& created)
+	// created: ISketchSegments, an ISketchPoint for points, an ISketchText for text.
+	grpc::Status DrawSketchEntity(IModelDoc2* doc, ISketch* sketch, ISketchManager* sketchManager,
+		const SketchPointMapper& map, const sld_mcp::v1::SketchEntity& entity,
+		std::vector<ATL::CComPtr<IDispatch>>& created)
 	{
 		using Entity = sld_mcp::v1::SketchEntity;
 		auto invalid = [](const std::string& why) { return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, why); };
@@ -344,6 +410,9 @@ namespace
 					created.push_back(e.obj);
 			return grpc::Status::OK;
 		}
+
+		if (entity.has_text())
+			return DrawSketchText(doc, map, entity.text(), created);
 
 		ATL::CComPtr<ISketchSegment> segment;
 		HRESULT hr = S_OK;
@@ -809,7 +878,7 @@ grpc::Status SolidWorksService::AddSketchEntities(grpc::ServerContext* context,
 		std::vector<ATL::CComPtr<IDispatch>> created;
 		for (int i = 0; i < request->entities_size() && failure.ok(); ++i)
 		{
-			failure = DrawSketchEntity(sketch, sketchManager, map, request->entities(i), created);
+			failure = DrawSketchEntity(doc, sketch, sketchManager, map, request->entities(i), created);
 			if (!failure.ok())
 				failure = grpc::Status(failure.error_code(),
 					"entity " + std::to_string(i + 1) + ": " + failure.error_message());
@@ -862,6 +931,7 @@ grpc::Status SolidWorksService::AddSketchEntities(grpc::ServerContext* context,
 		sld_mcp::v1::SketchContours contours;
 		if (CountContours(sketch, contours))
 			*response->mutable_contours() = contours;
+		response->set_has_text(HasSketchText(sketch));
 
 		// Read once the sketch is closed, so it's the ID later calls compare to.
 		const std::string sketchPid = PersistIdOf(ext, sketchFeature);

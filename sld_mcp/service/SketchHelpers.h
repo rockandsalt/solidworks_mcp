@@ -106,6 +106,9 @@ namespace sld_mcp::service
 	// Counts the sketch's closed and open contours.
 	bool CountContours(ISketch* sketch, sld_mcp::v1::SketchContours& contours);
 
+	// Whether the sketch has text, which CountContours leaves out.
+	bool HasSketchText(ISketch* sketch);
+
 	// InspectSketch lists at most this many segments + points.
 	constexpr size_t kMaxSketchItems = 5000;
 

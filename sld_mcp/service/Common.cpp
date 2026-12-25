@@ -34,6 +34,62 @@ namespace sld_mcp::service
 		return out;
 	}
 
+	bool EqualsIgnoringCase(const std::string& a, const std::string& b)
+	{
+		return _wcsicmp(FromUtf8(a), FromUtf8(b)) == 0;
+	}
+
+	void SetHeightAndFont(ITextFormat* format, double height, const std::string& font)
+	{
+		if (height > 0.0)
+			format->put_CharHeight(height);
+		if (!font.empty())
+			format->put_TypeFaceName(FromUtf8(font));
+	}
+
+	namespace
+	{
+		// Whether Windows has a font of that name, in any case.
+		bool IsFontInstalled(const std::string& name)
+		{
+			const ATL::CComBSTR wide = FromUtf8(name);
+			LOGFONTW font = {};
+			font.lfCharSet = DEFAULT_CHARSET;
+			if (wide.Length() >= LF_FACESIZE || wcscpy_s(font.lfFaceName, wide) != 0)
+				return false;
+			bool found = false;
+			HDC screen = GetDC(nullptr);
+			EnumFontFamiliesExW(screen, &font,
+				[](const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM result) -> int {
+					*reinterpret_cast<bool*>(result) = true;
+					return 0;
+				},
+				reinterpret_cast<LPARAM>(&found), 0);
+			ReleaseDC(nullptr, screen);
+			return found;
+		}
+	}
+
+	grpc::Status CheckHeightAndFont(ITextFormat* format, double height, const std::string& font,
+		const std::string& what)
+	{
+		double heightNow = 0.0;
+		ATL::CComBSTR fontNow;
+		if (format)
+		{
+			format->get_CharHeight(&heightNow);
+			format->get_TypeFaceName(&fontNow);
+		}
+		if (height > 0.0 && std::abs(heightNow - height) > 1e-7)
+			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "SolidWorks didn't take that text height for " + what);
+		if (!font.empty() && !IsFontInstalled(font))
+			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "the font \"" + font + "\" isn't installed");
+		if (!font.empty() && !EqualsIgnoringCase(ToUtf8(fontNow), font))
+			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+				"SolidWorks didn't take the font \"" + font + "\"; " + what + " is in " + ToUtf8(fontNow));
+		return grpc::Status::OK;
+	}
+
 	grpc::Status GetActiveModel(ISldWorks* swApp, ATL::CComPtr<IModelDoc2>& doc, long& docType)
 	{
 		HRESULT hr = swApp->get_IActiveDoc2(&doc);
