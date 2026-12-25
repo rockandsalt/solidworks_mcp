@@ -405,6 +405,7 @@
     <ClCompile Include="service\Extrude.cpp" />
     <ClCompile Include="service\Fillet.cpp" />
     <ClCompile Include="service\Shell.cpp" />
+    <ClCompile Include="service\Bodies.cpp" />
     <ClCompile Include="service\Rib.cpp" />
     <ClCompile Include="service\Draft.cpp" />
     <ClCompile Include="service\Undo.cpp" />

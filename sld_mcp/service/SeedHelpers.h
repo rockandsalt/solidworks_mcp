@@ -40,6 +40,9 @@ namespace sld_mcp::service
 	// A volume change smaller than this (m^3, 1 mm^3) is no change.
 	constexpr double kVolumeTolerance = 1e-9;
 
+	// m^3; 0 if SolidWorks can't compute it.
+	double BodyVolume(IBody2* body);
+
 	// The volume of every solid body of the part, m^3.
 	double SolidVolume(IModelDoc2* doc);
 }

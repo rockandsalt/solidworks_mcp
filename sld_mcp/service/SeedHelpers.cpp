@@ -123,6 +123,16 @@ namespace sld_mcp::service
 		return static_cast<int>(comvariant::ToDispatches(bodies).size());
 	}
 
+	double BodyVolume(IBody2* body)
+	{
+		ATL::CComVariant mass;
+		if (!body || FAILED(body->GetMassProperties(1.0, &mass)))
+			return 0.0;
+		// [CoM x, y, z, volume, ...]
+		const std::vector<double> m = comvariant::ToDoubles(mass);
+		return m.size() >= 4 ? m[3] : 0.0;
+	}
+
 	double SolidVolume(IModelDoc2* doc)
 	{
 		const ATL::CComQIPtr<IPartDoc> part(doc);
@@ -131,16 +141,7 @@ namespace sld_mcp::service
 			return 0.0;
 		double volume = 0.0;
 		for (const auto& disp : comvariant::ToDispatches(bodies))
-		{
-			const ATL::CComQIPtr<IBody2> body(disp.p);
-			ATL::CComVariant mass;
-			if (!body || FAILED(body->GetMassProperties(1.0, &mass)))
-				continue;
-			// [CoM x, y, z, volume, ...]
-			const std::vector<double> m = comvariant::ToDoubles(mass);
-			if (m.size() >= 4)
-				volume += m[3];
-		}
+			volume += BodyVolume(ATL::CComQIPtr<IBody2>(disp.p));
 		return volume;
 	}
 }

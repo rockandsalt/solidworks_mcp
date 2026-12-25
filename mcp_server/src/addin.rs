@@ -238,6 +238,10 @@ rpcs! {
     rib_sketch(proto::RibSketchRequest) -> proto::RibSketchResponse;
     /// Angle in radians.
     draft_faces(proto::DraftFacesRequest) -> proto::DraftFacesResponse;
+    combine_bodies(proto::CombineBodiesRequest) -> proto::BodyFeatureResponse;
+    split_bodies(proto::SplitBodiesRequest) -> proto::BodyFeatureResponse;
+    /// Lengths in meters, angles in radians.
+    move_copy_bodies(proto::MoveCopyBodiesRequest) -> proto::BodyFeatureResponse;
     mirror_features(proto::MirrorFeaturesRequest) -> proto::MirrorFeaturesResponse;
     mirror_sketch_entities(proto::MirrorSketchEntitiesRequest) -> proto::MirrorSketchEntitiesResponse;
     /// Lengths in meters.

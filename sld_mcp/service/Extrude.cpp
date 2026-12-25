@@ -14,6 +14,8 @@ grpc::Status SolidWorksService::ExtrudeSketch(grpc::ServerContext* context,
 	const bool throughAll = request->through_all();
 	if (throughAll && !cut)
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "through_all only applies to cuts");
+	if (cut && request->separate_body())
+		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "separate_body doesn't apply to cuts");
 	const double depth = throughAll ? 0.0 : request->depth();
 	if (!throughAll && (!std::isfinite(depth) || depth <= 0.0))
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "depth must be positive");
@@ -125,7 +127,7 @@ grpc::Status SolidWorksService::ExtrudeSketch(grpc::ServerContext* context,
 				VARIANT_FALSE,      // OffsetReverse2
 				VARIANT_FALSE,      // TranslateSurface1
 				VARIANT_FALSE,      // TranslateSurface2
-				VARIANT_TRUE,       // Merge with existing bodies
+				request->separate_body() ? VARIANT_FALSE : VARIANT_TRUE, // Merge with existing bodies
 				VARIANT_TRUE,       // UseFeatScope
 				VARIANT_TRUE,       // UseAutoSelect: all bodies in scope
 				swStartSketchPlane, // T0: start at the sketch plane
