@@ -264,10 +264,7 @@ namespace
 				format = formatDisp.p;
 			if (!format)
 				return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "SolidWorks gave no text format for " + name);
-			if (s.has_text_height())
-				format->put_CharHeight(s.text_height());
-			if (s.has_font())
-				format->put_TypeFaceName(FromUtf8(s.font()));
+			SetHeightAndFont(format, s.text_height(), s.font());
 			if (s.has_bold())
 				format->put_Bold(s.bold() ? VARIANT_TRUE : VARIANT_FALSE);
 			if (s.has_italic())
@@ -280,26 +277,19 @@ namespace
 			ATL::CComPtr<IDispatch> afterDisp;
 			annotation->GetTextFormat(0, &afterDisp);
 			const ATL::CComQIPtr<ITextFormat> after(afterDisp.p);
-			double height = 0.0;
-			ATL::CComBSTR font;
 			VARIANT_BOOL bold = VARIANT_FALSE;
 			VARIANT_BOOL italic = VARIANT_FALSE;
 			VARIANT_BOOL underline = VARIANT_FALSE;
 			if (after)
 			{
-				after->get_CharHeight(&height);
-				after->get_TypeFaceName(&font);
 				after->get_Bold(&bold);
 				after->get_Italic(&italic);
 				after->get_Underline(&underline);
 			}
 			if (!after || !ok)
 				return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "SolidWorks didn't change " + name + "'s font");
-			if (s.has_text_height() && std::abs(height - s.text_height()) > 1e-7)
-				return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "SolidWorks didn't take that text height for " + name);
-			if (s.has_font() && !EqualsIgnoringCase(ToUtf8(font), s.font()))
-				return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
-					"SolidWorks didn't take the font \"" + s.font() + "\" (is it installed?); " + name + " is in " + ToUtf8(font));
+			if (grpc::Status status = CheckHeightAndFont(after, s.text_height(), s.font(), name); !status.ok())
+				return status;
 			if ((s.has_bold() && (bold != VARIANT_FALSE) != s.bold()) ||
 				(s.has_italic() && (italic != VARIANT_FALSE) != s.italic()) ||
 				(s.has_underline() && (underline != VARIANT_FALSE) != s.underline()))

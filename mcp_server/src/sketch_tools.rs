@@ -151,10 +151,10 @@ pub struct SketchParams {
     /// document font's).
     #[serde(default)]
     pub height_mm: Option<f64>,
-    /// text: what to write.
+    /// text: what to write, one line.
     #[serde(default)]
     pub text: Option<String>,
-    /// text: the typeface, e.g. "Arial" (default: the document font's).
+    /// text: an installed typeface, e.g. "Arial" (default: the document font's).
     #[serde(default)]
     pub font: Option<String>,
     /// polygon: 3 to 40.
@@ -588,6 +588,18 @@ impl SketchParams {
         if text.trim().is_empty() {
             return Err(McpError::invalid_params("text is empty", None));
         }
+        if text.chars().count() > MAX_TEXT_CHARS {
+            return Err(McpError::invalid_params(
+                format!("text can have at most {MAX_TEXT_CHARS} characters"),
+                None,
+            ));
+        }
+        if text.chars().any(char::is_control) {
+            return Err(McpError::invalid_params(
+                "text must be one line, without control characters -- draw each line with its own call",
+                None,
+            ));
+        }
         let height = match self.height_mm {
             Some(h) => positive_mm(h)?,
             None => 0.0,
@@ -599,15 +611,40 @@ impl SketchParams {
             height,
             font: self.font.clone().unwrap_or_default(),
         });
-        Ok((
-            self.one(geometry),
-            format!("the text {text:?} (extrude_sketch takes it as it is; not counted below)"),
-        ))
+        Ok((self.one(geometry), format!("the text {text:?}")))
     }
 }
 
 /// Most entities or spline points one sketch call may draw (the add-in's limit).
 pub const MAX_SKETCH_ITEMS: usize = 1000;
+
+/// Longest sketch text (the add-in's limit).
+const MAX_TEXT_CHARS: usize = 200;
+
+/// The whole sketch's contours after drawing, and whether it can be extruded.
+fn contours_text(
+    name: &str,
+    contours: &proto::SketchContours,
+    is_3d: bool,
+    has_text: bool,
+) -> String {
+    let (closed, open) = (contours.closed, contours.open);
+    let next = if is_3d {
+        "; a 3D sketch can be a sweep path or a loft guide curve, not extruded."
+    } else if open > 0 {
+        "; extrude_sketch needs closed ones, so connect the open ends if you mean to extrude it."
+    } else if has_text && closed > 0 {
+        ", not counting its text; ready to extrude unless the text is inside a closed profile \
+         (then the text needs its own sketch)."
+    } else if has_text {
+        ", not counting its text; ready to extrude."
+    } else if closed > 0 {
+        "; ready to extrude."
+    } else {
+        "."
+    };
+    format!(" {name} now has {closed} closed and {open} open contour(s){next}")
+}
 
 /// A polygon as the add-in draws it: from the center to a corner, in the direction of one
 /// (radians), and whether its construction circle touches the sides.
@@ -1219,20 +1256,7 @@ impl SolidWorksTools {
             text += &sketch::items_text(&mut ids, &result.items);
         }
         if let Some(contours) = &result.contours {
-            text += &format!(
-                " {} now has {} closed and {} open contour(s)",
-                result.sketch_name, contours.closed, contours.open
-            );
-            text += if result.is_3d {
-                "; a 3D sketch can be a sweep path or a loft guide curve, not extruded."
-            } else if contours.closed > 0 && contours.open == 0 {
-                "; ready to extrude."
-            } else if contours.open > 0 {
-                "; extrude_sketch needs closed ones, so connect the open ends if you mean to \
-                 extrude it."
-            } else {
-                "."
-            };
+            text += &contours_text(&result.sketch_name, contours, result.is_3d, result.has_text);
         }
         if let Some(frame) = &result.frame
             && let (Some(origin), Some(x), Some(y), Some(n)) =
@@ -1374,8 +1398,34 @@ mod tests {
             (at.x, at.y, t.height, t.font.as_str()),
             (0.0, 0.0, 0.005, "")
         );
-        let p = sketch_params(serde_json::json!({"shape": "text", "text": " "}));
-        assert!(p.entities(&mut PointConverter::default()).is_err());
+        for (text, fits) in [
+            (" ".to_string(), false),
+            ("A\nB".to_string(), false),
+            ("é".repeat(MAX_TEXT_CHARS), true),
+            ("A".repeat(MAX_TEXT_CHARS + 1), false),
+        ] {
+            let p = sketch_params(serde_json::json!({"shape": "text", "text": text}));
+            let drawn = p.entities(&mut PointConverter::default());
+            assert_eq!(drawn.is_ok(), fits, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn contours_say_whether_it_extrudes() {
+        let says = |closed, open, is_3d, has_text| {
+            contours_text(
+                "Sketch1",
+                &proto::SketchContours { closed, open },
+                is_3d,
+                has_text,
+            )
+        };
+        assert!(says(1, 0, false, false).ends_with("contour(s); ready to extrude."));
+        assert!(says(0, 0, false, true).ends_with("not counting its text; ready to extrude."));
+        assert!(says(1, 0, false, true).contains("unless the text is inside a closed profile"));
+        assert!(!says(1, 1, false, true).contains("ready to extrude"));
+        assert!(!says(0, 0, false, false).contains("ready to extrude"));
+        assert!(!says(1, 0, true, false).contains("ready to extrude"));
     }
 
     #[test]

@@ -52,7 +52,7 @@ claude mcp add solidworks-drawing -- "C:\Program Files\SolidWorks MCP\mcp_server
 
 - **Documents**: new parts, assemblies and drawings; open, save, export, import
   STEP / IGES / Parasolid; units; undo.
-- **Sketches**: lines, arcs, circles, splines, slots, polygons, ellipses;
+- **Sketches**: lines, arcs, circles, splines, slots, polygons, ellipses, text;
   trim, extend, offset, mirror, pattern; dimensions and relations.
 - **Features**: extrude, revolve, sweep, loft (boss and cut), Hole Wizard,
   fillet, chamfer, shell, rib, draft, mirror and patterns; edit, reorder,

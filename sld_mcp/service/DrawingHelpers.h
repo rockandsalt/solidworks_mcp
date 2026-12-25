@@ -122,8 +122,6 @@ namespace sld_mcp::service
 
 	bool DeleteDrawingView(IModelDoc2* doc, IModelDocExtension* ext, const std::string& name);
 
-	bool EqualsIgnoringCase(const std::string& a, const std::string& b);
-
 	// `wanted` as `names` (IModelDoc2::GetModelViewNames) spells it: the name
 	// itself in any case, else an English standard view ("*Front", ...) by
 	// its place in the list, since SolidWorks translates their names but

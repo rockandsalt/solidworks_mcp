@@ -1256,11 +1256,6 @@ namespace sld_mcp::service
 		return selected != VARIANT_FALSE;
 	}
 
-	bool EqualsIgnoringCase(const std::string& a, const std::string& b)
-	{
-		return _wcsicmp(FromUtf8(a), FromUtf8(b)) == 0;
-	}
-
 	std::string NamedViewIn(const std::vector<std::string>& names, const std::string& wanted)
 	{
 		for (const auto& name : names)

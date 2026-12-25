@@ -119,16 +119,21 @@ namespace
 				problem = "SolidWorks gave no text format";
 				return false;
 			}
-			if (n.text_height() > 0.0)
-				format->put_CharHeight(n.text_height());
+			SetHeightAndFont(format, n.text_height(), n.font());
 			if (n.bold())
 				format->put_Bold(VARIANT_TRUE);
-			if (!n.font().empty())
-				format->put_TypeFaceName(FromUtf8(n.font()));
 			VARIANT_BOOL ok = VARIANT_FALSE;
 			if (FAILED(annotation->SetTextFormat(0, VARIANT_FALSE, format, &ok)) || !ok)
 			{
 				problem = "SolidWorks didn't take the text format";
+				return false;
+			}
+			ATL::CComPtr<IDispatch> afterDisp;
+			annotation->GetTextFormat(0, &afterDisp);
+			const ATL::CComQIPtr<ITextFormat> after(afterDisp.p);
+			if (const grpc::Status status = CheckHeightAndFont(after, n.text_height(), n.font(), "it"); !status.ok())
+			{
+				problem = status.error_message();
 				return false;
 			}
 		}

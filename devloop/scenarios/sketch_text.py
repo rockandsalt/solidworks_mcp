@@ -18,15 +18,11 @@ def sketch_name(r):
     return re.search(r"\bSketch\d+", r.text).group(0)
 
 
-def extents(box):
-    return [hi - lo for lo, hi in zip(box["min"], box["max"])]
-
-
 # ---- Boss text on the Front plane --------------------------------------------
 mcp.call("create_part")
 r = mcp.call("sketch", shape="text", text="HI", start=[10, 5], height_mm=10, font="Arial")
 print("   ", r.text)
-assert 'drew the text "HI"' in r.text, r.text
+assert 'drew the text "HI"' in r.text and "not counting its text; ready to extrude." in r.text, r.text
 mcp.call("extrude_sketch", sketch_name=sketch_name(r), depth_mm=2)
 box, small = body()
 print("    10 mm text:", box, small)
@@ -76,17 +72,42 @@ for start, extrudes in [([50, 0], True), ([-10, -10], False)]:
     name = sketch_name(r)
     r = mcp.call("sketch", shape="text", text="A", sketch_name=name, start=start, height_mm=20)
     assert f"in {name}." in r.text and "segment:" in r.text, r.text
+    assert "unless the text is inside a closed profile" in r.text, r.text
     r = mcp.call("extrude_sketch", sketch_name=name, depth_mm=5, expect_error=not extrudes)
     if extrudes:
         _, volume = body()
         assert volume > 3.14159 * 1600 * 5, volume
+    else:
+        assert "text can't be inside another closed profile" in r.text, r.text
+
+# The circle drawn after the text: the reply still knows of the text.
+mcp.call("create_part")
+name = sketch_name(mcp.call("sketch", shape="text", text="A", height_mm=20))
+r = mcp.call("sketch", shape="circle", sketch_name=name, center=[5, 5], radius_mm=40)
+assert "unless the text is inside a closed profile" in r.text, r.text
+
+# ---- A font that isn't installed: refused, and the text taken back ------------
+mcp.call("create_part")
+name = sketch_name(mcp.call("sketch", shape="circle", center=[0, 0], radius_mm=40))
+r = mcp.call("sketch", shape="text", text="A", sketch_name=name, font="No Such Font", expect_error=True)
+assert "isn't installed" in r.text, r.text
+segments = mcp.call("inspect_sketch", sketch_name=name).json["segments"]
+assert len(segments) == 1, segments
+mcp.call("extrude_sketch", sketch_name=name, depth_mm=5)
+
+# ---- The longest text --------------------------------------------------------
+mcp.call("create_part")
+r = mcp.call("sketch", shape="text", text="A" * 200)
+mcp.call("extrude_sketch", sketch_name=sketch_name(r), depth_mm=1)
 
 # ---- Refusals ----------------------------------------------------------------
-for args in [
-    dict(text=" "),
-    dict(text="A", construction=True),
-    dict(text="A", sketch_3d=True, start=[0, 0, 0]),
-    dict(text="A", height_mm=-1),
+for why, args in [
+    ("text is empty", dict(text=" ")),
+    ("must be one line", dict(text="A\nB")),
+    ("at most 200 characters", dict(text="A" * 201)),
+    ("doesn't take construction", dict(text="A", construction=True)),
+    ("doesn't take sketch_3d", dict(text="A", sketch_3d=True, start=[0, 0, 0])),
+    ("must be a positive number", dict(text="A", height_mm=-1)),
 ]:
     r = mcp.call("sketch", shape="text", expect_error=True, **args)
-    print("    refused", args, "->", r.text)
+    assert why in r.text, (args, r.text)

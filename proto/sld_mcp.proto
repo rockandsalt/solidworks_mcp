@@ -1267,9 +1267,9 @@ message SketchEllipse {
 // profile of it.
 message SketchText {
   Vec3 position = 1;  // insertion point: the lower-left corner of the text
-  string text = 2;    // not empty
+  string text = 2;    // one line, 1 to 200 characters
   double height = 3;  // character height, meters; 0 keeps the document font's
-  string font = 4;    // typeface, e.g. "Arial"; empty keeps the document font's
+  string font = 4;    // an installed typeface, e.g. "Arial"; empty keeps the document font's
 }
 
 message AddSketchEntitiesResponse {
@@ -1289,6 +1289,8 @@ message AddSketchEntitiesResponse {
   repeated SketchItem items = 6;
   // The sketch is a 3D sketch: `frame` is unset, positions are model space.
   bool is_3d = 7;
+  // The whole sketch has text, which `contours` doesn't count.
+  bool has_text = 8;
 }
 
 // Chains of connected segments in a sketch. Boss/cut extrusions need
