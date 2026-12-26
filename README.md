@@ -80,7 +80,7 @@ can't make directly. This one differs in four ways:
 
 - **It runs inside SolidWorks:** a COM call takes 1.6 µs in process against 7.5 ms from another process.
 - **It reports failures:** each tool deletes the empty or bad features SolidWorks makes silently, says why, and never stops on a modal dialog.
-- **It covers the whole workflow:** 110 tools, from parts and assemblies to full drawings with GD&T, plus rendered images so the AI sees its work.
+- **It covers the whole workflow:** 113 tools, from parts and assemblies to full drawings with GD&T, plus rendered images so the AI sees its work.
 - **It installs in one step:** one setup `.exe` installs everything, with no Python, Node.js or build step.
 
 ## Build from source

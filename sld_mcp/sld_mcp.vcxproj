@@ -340,6 +340,7 @@
     <ClInclude Include="service\SeedHelpers.h" />
     <ClInclude Include="service\SketchHelpers.h" />
     <ClInclude Include="service\SplitHelpers.h" />
+    <ClInclude Include="service\ThreadHelpers.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="dllmain.cpp">

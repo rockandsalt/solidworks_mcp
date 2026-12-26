@@ -20,8 +20,8 @@ pub struct ThreadParams {
     pub edge: String,
     /// Size with pitch, e.g. "M10x1.5", or inch with threads per inch: "1/4-20", "#10-24".
     pub size: String,
-    /// Thread length from the edge, in mm. Defaults to the whole cylinder, less one pitch at a
-    /// shoulder or a blind hole's bottom.
+    /// Thread length from the edge, in mm. Defaults to the longest possible: the whole cylinder,
+    /// less one pitch at a shoulder or a blind hole's bottom.
     #[serde(default)]
     pub length_mm: Option<f64>,
     /// Defaults to false.

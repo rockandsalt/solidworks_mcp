@@ -137,6 +137,8 @@ namespace sld_mcp::service
 
 	bool IsFinite(const sld_mcp::v1::Vec3& p);
 
+	inline Eigen::Vector3d ToVector(const sld_mcp::v1::Vec3& v) { return {v.x(), v.y(), v.z()}; }
+
 	// SolidWorks angles are in radians; messages report degrees.
 	inline double Degrees(double radians) { return radians * 180.0 / M_PI; }
 

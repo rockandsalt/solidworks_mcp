@@ -66,7 +66,14 @@ undo_thread(r, before)
 
 top = edge(5, "high")
 refused("a size that doesn't exist", "there are: M1.2x0.25", edge=top, size="M10x1.3")
-refused("too long", "only 20", edge=top, size="M10x1.5", length_mm=50)
+refused("into the shoulder", "at most 18.5 mm", edge=top, size="M10x1.5", length_mm=20)
+r, before, _ = cut(5, "low", "M10x1.5", 13.3, 1.5)  # starts at the shoulder, runs out of the end
+assert "20 mm long" in r.text, r.text
+undo_thread(r, before)
+mcp.call("fillet_edges", edges=[edge(5, "low")], radius_mm=1)
+r, before, _ = cut(5, "high", "M10x1.5", 11.7, 1.5)
+assert "17.5 mm long" in r.text, r.text  # one pitch before the fillet
+undo_thread(r, before)
 refused("no pitch", "with its pitch", edge=top, size="M10")
 
 # ---- A tap drill hole and a hole too large --------------------------------------
@@ -83,7 +90,15 @@ for end in ("high", "low"):  # the same, into a hole: 76.3 mm3 if it started ins
 r, _, _ = cut(4.25, "low", "1/2-13", 6, 25.4 / 13)
 assert "0.5000-13 internal" in r.text and "Note" in r.text, r.text
 
-# ---- A chamfered shaft end; a blind hole (its bottom stops the thread) -----------
+# ---- Rounded and chamfered shaft ends; a blind hole (its bottom stops the thread) -----------
+disc(5, 20, new=True)
+mcp.call("fillet_edges", edges=[edge(5, "high")], radius_mm=1)
+for end in ("high", "low"):  # 245.8 mm3 without a full first turn, 17.5 mm if taken for a shoulder
+    r, before, removed = cut(5, end, "M10x1.5", 12.7, 1.5)
+    assert "19 mm long" in r.text and removed > 252, (r.text, removed)
+    undo_thread(r, before)
+refused("too long", "at most 19 mm", edge=edge(5, "high"), size="M10x1.5", length_mm=50)
+
 disc(5, 20, new=True)
 mcp.call("chamfer_edges", edges=[edge(5, "high")], distance_mm=1)
 r, _, _ = cut(5, "high", "M10x1.5", 12.7, 1.5)

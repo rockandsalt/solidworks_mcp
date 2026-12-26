@@ -1,8 +1,10 @@
 // Thread.cpp : CutThread (modeled threads on shafts and in holes).
 #include "pch.h"
 #include "Common.h"
+#include "DimensionHelpers.h"
 #include "DrawingHelpers.h"
 #include "SeedHelpers.h"
+#include "ThreadHelpers.h"
 
 using namespace sld_mcp::service;
 
@@ -11,11 +13,6 @@ namespace
 	grpc::Status Invalid(const std::string& why)
 	{
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, why);
-	}
-
-	Eigen::Vector3d ToEigen(const sld_mcp::v1::Vec3& v)
-	{
-		return {v.x(), v.y(), v.z()};
 	}
 
 	// The cylinder to thread, as seen from the edge the thread starts at.
@@ -30,23 +27,29 @@ namespace
 		bool endFree = false;
 	};
 
-	// Which way the face at the other side of `edge` than `cylinder` looks
-	// along `direction`: > 0 with it, < 0 against it, 0 unknown.
-	double NeighborFacing(IEdge* edge, IFace2* cylinder, PersistIds& ids, const Eigen::Vector3d& direction)
+	// Sets `free` to whether the thread can run out past `edge`, one end of
+	// `cylinder`, judged by the face on the edge's other side.
+	grpc::Status ReadEnd(IEdge* edge, IFace2* cylinder, const Eigen::Vector3d& center, const Eigen::Vector3d& axis,
+		double radius, bool internal, bool& free)
 	{
+		std::vector<double> distances;
 		ATL::CComVariant faces;
-		if (FAILED(edge->GetTwoAdjacentFaces2(&faces)))
-			return 0.0;
-		for (const auto& disp : comvariant::ToDispatches(faces))
-		{
-			const ATL::CComQIPtr<IFace2> face(disp.p);
-			if (!face || SameObject(face, cylinder))
-				continue;
-			sld_mcp::v1::FaceInfo info;
-			InspectFace(face, ids, &info);
-			return ToEigen(info.has_normal() ? info.normal() : info.sample_normal()).dot(direction);
-		}
-		return 0.0;
+		if (SUCCEEDED(edge->GetTwoAdjacentFaces2(&faces)))
+			for (const auto& disp : comvariant::ToDispatches(faces))
+			{
+				const ATL::CComQIPtr<IFace2> face(disp.p);
+				ATL::CComVariant triangles;
+				if (!face || SameObject(face, cylinder) || FAILED(face->GetTessTriangles(VARIANT_TRUE, &triangles)))
+					continue;
+				const std::vector<double> t = comvariant::ToDoubles(triangles);
+				for (size_t i = 0; i + 2 < t.size(); i += 3)
+					distances.push_back((Eigen::Vector3d(t[i], t[i + 1], t[i + 2]) - center).cross(axis).norm());
+			}
+		const std::optional<bool> known = EndIsFree(internal, radius, distances);
+		if (!known)
+			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "couldn't tell what is at an end of the cylinder");
+		free = *known;
+		return grpc::Status::OK;
 	}
 
 	grpc::Status ReadCylinder(IEdge* edge, PersistIds& ids, Cylinder& out)
@@ -54,7 +57,7 @@ namespace
 		sld_mcp::v1::EdgeInfo circle;
 		InspectEdge(edge, ids, &circle);
 		if (circle.curve_type() != sld_mcp::v1::CURVE_TYPE_CIRCLE ||
-			(ToEigen(circle.start()) - ToEigen(circle.end())).norm() > 1e-7)
+			(ToVector(circle.start()) - ToVector(circle.end())).norm() > 1e-7)
 			return Invalid("that edge isn't a full circle -- give the circular edge at the end of a shaft or hole");
 
 		ATL::CComPtr<IFace2> cylinder;
@@ -77,10 +80,10 @@ namespace
 		if (!cylinder)
 			return Invalid("neither face at that edge is a cylinder -- give the circular edge at the end of a shaft or hole");
 
-		const Eigen::Vector3d axis = ToEigen(wall.axis()).normalized();
-		const Eigen::Vector3d start = ToEigen(circle.center());
-		const Eigen::Vector3d fromAxis = ToEigen(wall.sample_point()) - start;
-		out.internal = (fromAxis - fromAxis.dot(axis) * axis).dot(ToEigen(wall.sample_normal())) < 0.0;
+		const Eigen::Vector3d axis = ToVector(wall.axis()).normalized();
+		const Eigen::Vector3d start = ToVector(circle.center());
+		const Eigen::Vector3d fromAxis = ToVector(wall.sample_point()) - start;
+		out.internal = (fromAxis - fromAxis.dot(axis) * axis).dot(ToVector(wall.sample_normal())) < 0.0;
 		out.diameter = 2.0 * wall.radius();
 
 		// The farthest edge of the wall is its other end.
@@ -95,7 +98,7 @@ namespace
 					continue;
 				sld_mcp::v1::EdgeInfo info;
 				InspectEdge(other, ids, &info);
-				const double along = (ToEigen(info.start()) - start).dot(axis);
+				const double along = (ToVector(info.start()) - start).dot(axis);
 				if (std::abs(along) > std::abs(reach))
 				{
 					reach = along;
@@ -105,10 +108,10 @@ namespace
 		if (!farEdge || std::abs(reach) < 1e-7)
 			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "couldn't find the other end of the cylinder");
 		out.length = std::abs(reach);
-		const Eigen::Vector3d into = reach > 0.0 ? axis : Eigen::Vector3d(-axis);
-		out.startFree = NeighborFacing(edge, cylinder, ids, into) < -1e-6;
-		out.endFree = NeighborFacing(farEdge, cylinder, ids, into) > 1e-6;
-		return grpc::Status::OK;
+		if (grpc::Status status = ReadEnd(edge, cylinder, start, axis, wall.radius(), out.internal, out.startFree);
+			!status.ok())
+			return status;
+		return ReadEnd(farEdge, cylinder, start, axis, wall.radius(), out.internal, out.endFree);
 	}
 
 	// SolidWorks takes any size and cuts the profile's first one instead (seen
@@ -162,13 +165,17 @@ grpc::Status SolidWorksService::CutThread(grpc::ServerContext* context,
 		Cylinder cylinder;
 		if (grpc::Status status = ReadCylinder(edge, ids, cylinder); !status.ok())
 			return status;
-		double length = request->length();
-		if (length > cylinder.length + 1e-7)
-			return Invalid("the cylinder is only " + std::to_string(cylinder.length * 1000.0) + " mm long");
-		if (length == 0.0)
-			length = cylinder.endFree ? cylinder.length : cylinder.length - pitch;
-		if (length <= 0.0)
+		const double longest = MaxThreadLength(cylinder.length, cylinder.endFree, pitch);
+		if (longest <= 0.0)
 			return Invalid("the cylinder is shorter than one pitch");
+		if (request->length() > longest + 1e-7)
+		{
+			char text[160];
+			(void)std::snprintf(text, sizeof(text), "the thread can be at most %g mm long here%s", longest * 1000.0,
+				cylinder.endFree ? "" : ", one pitch short of the shoulder or hole bottom at the other end");
+			return Invalid(text);
+		}
+		const double length = request->length() == 0.0 ? longest : request->length();
 
 		std::wstring profilePath;
 		const std::string profileName = std::string(request->inch() ? "Inch " : "Metric ") + (cylinder.internal ? "Tap" : "Die");
@@ -178,6 +185,9 @@ grpc::Status SolidWorksService::CutThread(grpc::ServerContext* context,
 		const ATL::CComBSTR profile(profilePath.c_str());
 		if (grpc::Status status = CheckSize(swApp, profile, request->size()); !status.ok())
 			return status;
+
+		PreferenceToggles toggles(swApp);
+		toggles.Set(swShowErrorsEveryRebuild, false);
 
 		ATL::CComPtr<IFeatureManager> featureManager;
 		HRESULT hr = doc->get_FeatureManager(&featureManager);

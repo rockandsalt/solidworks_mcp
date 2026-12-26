@@ -366,7 +366,10 @@ grpc::Status SolidWorksService::SplitBodies(grpc::ServerContext* context,
 			&made);
 		part.doc->ClearSelection2(VARIANT_TRUE);
 		if (FAILED(hr))
-			return ComError("IFeatureManager::PostSplitBody2", hr);
+		{
+			const grpc::Status status = ComError("IFeatureManager::PostSplitBody2", hr);
+			return grpc::Status(status.error_code(), status.error_message() + WrittenText(files));
+		}
 		const ATL::CComQIPtr<IFeature> split(made);
 		if (!split)
 			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,

@@ -97,7 +97,8 @@ service SolidWorks {
   // circular edge of the active part, with the Die profile on a shaft and the
   // Tap profile in a hole. INVALID_ARGUMENT for an edge that isn't a full
   // circle ending a cylinder, a size the profile doesn't have or a length
-  // beyond the cylinder, NOT_FOUND without the profile file,
+  // that runs beyond the cylinder or less than a pitch from a shoulder or a
+  // hole's bottom, NOT_FOUND without the profile file,
   // FAILED_PRECONDITION when SolidWorks won't make the thread.
   rpc CutThread(CutThreadRequest) returns (CutThreadResponse);
 
