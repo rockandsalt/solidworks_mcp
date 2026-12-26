@@ -54,6 +54,7 @@ mod sketch_edit;
 mod sketch_tools;
 mod sweep;
 mod table;
+mod thread;
 mod tolerance;
 mod tool_schema;
 mod toolsets;
@@ -1074,6 +1075,34 @@ impl SolidWorksTools {
             .map_err(|status| self.addin_error(status))?;
         Ok(CallToolResult::success(vec![ContentBlock::text(
             helix::reply_text(&params, &reply),
+        )]))
+    }
+
+    #[tool(
+        description = "Cut a real helical thread into a shaft or hole of the active part, e.g. for \
+                       3D printing. Give the circular edge where it starts: a shaft of the \
+                       nominal diameter gets an external thread, a hole of the tap drill diameter \
+                       an internal one. Heavy geometry: for drawings or machined tapped holes use \
+                       hole_wizard with cosmetic_thread."
+    )]
+    async fn cut_thread(
+        &self,
+        Parameters(params): Parameters<thread::ThreadParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let (request, size) = {
+            let ids = self
+                .ids
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            thread::request(&ids, &params)?
+        };
+        let reply = self
+            .addin
+            .cut_thread(request)
+            .await
+            .map_err(|status| self.addin_error(status))?;
+        Ok(CallToolResult::success(vec![ContentBlock::text(
+            thread::reply_text(&params, &size, &reply),
         )]))
     }
 

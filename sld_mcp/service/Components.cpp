@@ -62,11 +62,6 @@ namespace
 			(list.empty() ? std::string() : " -- it has " + list));
 	}
 
-	Eigen::Vector3d ToVector(const sld_mcp::v1::Vec3& v)
-	{
-		return Eigen::Vector3d(v.x(), v.y(), v.z());
-	}
-
 	// A placement as a transform SetTransformAndSolve2 / put_Transform2
 	// take, in AddComponents3's layout (Transform2 reads back the same, seen
 	// 2026-10-25).

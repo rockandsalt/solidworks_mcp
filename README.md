@@ -54,7 +54,7 @@ claude mcp add solidworks-drawing -- "C:\Program Files\SolidWorks MCP\mcp_server
   STEP / IGES / Parasolid; units; undo.
 - **Sketches**: lines, arcs, circles, splines, slots, polygons, ellipses, text;
   trim, extend, offset, mirror, pattern; dimensions and relations.
-- **Features**: extrude, revolve, sweep, loft (boss and cut), Hole Wizard,
+- **Features**: extrude, revolve, sweep, loft (boss and cut), Hole Wizard, modeled threads,
   fillet, chamfer, shell, rib, draft, mirror and patterns; combine, split,
   move and copy bodies; edit, reorder,
   suppress, roll back or delete them.
@@ -80,7 +80,7 @@ can't make directly. This one differs in four ways:
 
 - **It runs inside SolidWorks:** a COM call takes 1.6 µs in process against 7.5 ms from another process.
 - **It reports failures:** each tool deletes the empty or bad features SolidWorks makes silently, says why, and never stops on a modal dialog.
-- **It covers the whole workflow:** 109 tools, from parts and assemblies to full drawings with GD&T, plus rendered images so the AI sees its work.
+- **It covers the whole workflow:** 113 tools, from parts and assemblies to full drawings with GD&T, plus rendered images so the AI sees its work.
 - **It installs in one step:** one setup `.exe` installs everything, with no Python, Node.js or build step.
 
 ## Build from source

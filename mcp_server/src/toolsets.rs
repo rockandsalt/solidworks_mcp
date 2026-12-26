@@ -103,6 +103,7 @@ pub const TOOLS: &[(&str, &[Mode], Access)] = &[
     ("rib_sketch", PART, Edit),
     ("draft_faces", PART, Edit),
     ("create_helix", PART, Edit),
+    ("cut_thread", PART, Edit),
     ("combine_bodies", PART, Edit),
     ("split_bodies", PART, Edit),
     ("move_copy_bodies", PART, Edit),

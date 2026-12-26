@@ -340,6 +340,7 @@
     <ClInclude Include="service\SeedHelpers.h" />
     <ClInclude Include="service\SketchHelpers.h" />
     <ClInclude Include="service\SplitHelpers.h" />
+    <ClInclude Include="service\ThreadHelpers.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="dllmain.cpp">
@@ -417,6 +418,7 @@
     <ClCompile Include="service\FeatureOrder.cpp" />
     <ClCompile Include="service\ConfigurationHelpers.cpp" />
     <ClCompile Include="service\Helix.cpp" />
+    <ClCompile Include="service\Thread.cpp" />
     <ClCompile Include="service\FeatureTreeHelpers.cpp" />
     <ClCompile Include="service\Files.cpp" />
     <ClCompile Include="service\HoleWizard.cpp" />
