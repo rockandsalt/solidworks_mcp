@@ -107,6 +107,7 @@ fn direction_json(d: &proto::ExtrudeDirection) -> Value {
     if d.depth > 0.0 {
         obj.insert("depth_mm".into(), json!(mm(d.depth)));
     }
+    insert_if(&mut obj, "offset_beyond", d.offset_beyond);
     if d.draft_angle > 0.0 {
         obj.insert("draft_deg".into(), json!(deg(d.draft_angle)));
         insert_if(&mut obj, "draft_outward", d.draft_outward);

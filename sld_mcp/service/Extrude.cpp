@@ -1,9 +1,106 @@
 // Extrude.cpp : ExtrudeSketch (boss and cut extrudes).
 #include "pch.h"
 #include "Common.h"
+#include "ExtrudeHelpers.h"
+#include "FeatureTreeHelpers.h"
+#include "SeedHelpers.h"
 #include "SketchHelpers.h"
 
 using namespace sld_mcp::service;
+
+namespace
+{
+	// FeatureExtrusion3 / FeatureCut4 read what direction 1 goes up to from
+	// the selection with this mark. With it missing or marked 0, SolidWorks
+	// crashes (seen 2026-12-25).
+	constexpr long kExtrudeEndMark = 1;
+
+	// A point and the normal of a planar face or a reference plane.
+	bool PlaneOf(IModelDocExtension* ext, IDispatch* obj, Eigen::Vector3d& point, Eigen::Vector3d& normal)
+	{
+		if (const ATL::CComQIPtr<IFeature> feature(obj); feature)
+		{
+			sld_mcp::v1::ReferenceGeometry plane;
+			if (!DescribeReferenceGeometry(ext, feature, "RefPlane", &plane))
+				return false;
+			point = ToVector(plane.origin());
+			normal = ToVector(plane.direction());
+			return true;
+		}
+		const ATL::CComQIPtr<IFace2> face(obj);
+		ATL::CComPtr<ISurface> surface;
+		VARIANT_BOOL planar = VARIANT_FALSE;
+		ATL::CComVariant params;  // [normal, root point]
+		std::vector<double> p;
+		if (!face || FAILED(face->IGetSurface(&surface)) || !surface || FAILED(surface->IsPlane(&planar)) || !planar ||
+			FAILED(surface->get_PlaneParams(&params)) || (p = comvariant::ToDoubles(params)).size() < 6)
+			return false;
+		normal = Eigen::Vector3d(p[0], p[1], p[2]);
+		point = Eigen::Vector3d(p[3], p[4], p[5]);
+		return true;
+	}
+
+	// Clears the selection, then selects the target for direction 1.
+	grpc::Status SelectExtrudeEnd(IModelDoc2* doc, IModelDocExtension* ext, const ExtrudeTarget& target)
+	{
+		if (target.body)
+		{
+			doc->ClearSelection2(VARIANT_TRUE);
+			return SelectSeedBodies(doc, { ATL::CComPtr<IBody2>(target.body.p) }, kExtrudeEndMark);
+		}
+		Selection selection;
+		selection.picks.push_back(target.pick);
+		selection.marks.push_back(kExtrudeEndMark);
+		return selection.Select(doc, ext);
+	}
+}
+
+grpc::Status sld_mcp::service::ResolveExtrudeEnd(ISldWorks* swApp, IModelDoc2* doc, IModelDocExtension* ext,
+	const sld_mcp::v1::ExtrudeEnd& end, ISketch* sketch, ExtrudeTarget& out)
+{
+	using End = sld_mcp::v1::ExtrudeEnd;
+	if (!std::isfinite(end.offset()))
+		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "the offset must be a finite number");
+	if (end.target_case() == End::TARGET_NOT_SET)
+		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "give a face, a plane or a body to go up to");
+	if (end.target_case() == End::kBody)
+	{
+		if (end.offset() != 0.0)
+			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "an offset needs a face or plane, not a body");
+		if (const grpc::Status status = ResolvePersistId(ext, end.body(), out.pick.obj); !status.ok())
+			return grpc::Status(status.error_code(), "up_to: " + status.error_message());
+		out.body = out.pick.obj.p;
+		if (!out.body)
+			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "up_to: that isn't a body");
+		out.endCondition = swEndCondUpToBody;
+		return grpc::Status::OK;
+	}
+
+	if (const grpc::Status status = ResolvePick(doc, ext, end.surface(), out.pick); !status.ok())
+		return grpc::Status(status.error_code(), "up_to: " + status.error_message());
+	const ATL::CComQIPtr<IFeature> feature(out.pick.obj.p);
+	if (feature ? FeatureTypeName(feature) != "RefPlane" : !ATL::CComQIPtr<IFace2>(out.pick.obj.p))
+		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+			"up_to: " + out.pick.what + " isn't a face, a plane or a body");
+	out.endCondition = end.offset() == 0.0 ? swEndCondUpToSurface : swEndCondOffsetFromSurface;
+	out.offset = std::abs(end.offset());
+	out.beyond = end.offset() < 0.0;
+
+	SketchSpace space;
+	sld_mcp::v1::SketchFrame frame;
+	Eigen::Vector3d point;
+	Eigen::Vector3d normal;
+	if (sketch && end.offset() > 0.0 && PlaneOf(ext, out.pick.obj, point, normal) && space.Init(swApp).ok())
+	{
+		space.Attach(sketch);
+		if (space.Frame(frame) &&
+			OffsetReachesSketch(ToVector(frame.origin()), ToVector(frame.normal()), point, normal, end.offset()))
+			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+				"the offset reaches back to the sketch plane or behind it, so nothing is left before " +
+				out.pick.what + " -- give a smaller one, or a negative one to end beyond it");
+	}
+	return grpc::Status::OK;
+}
 
 grpc::Status SolidWorksService::ExtrudeSketch(grpc::ServerContext* context,
 	const sld_mcp::v1::ExtrudeSketchRequest* request,
@@ -16,8 +113,11 @@ grpc::Status SolidWorksService::ExtrudeSketch(grpc::ServerContext* context,
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "through_all only applies to cuts");
 	if (cut && request->separate_body())
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "separate_body doesn't apply to cuts");
-	const double depth = throughAll ? 0.0 : request->depth();
-	if (!throughAll && (!std::isfinite(depth) || depth <= 0.0))
+	const bool upTo = request->has_up_to();
+	if (upTo && (throughAll || request->mid_plane()))
+		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "up_to doesn't go with through_all or mid_plane");
+	double depth = throughAll || upTo ? 0.0 : request->depth();
+	if (!throughAll && !upTo && (!std::isfinite(depth) || depth <= 0.0))
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "depth must be positive");
 
 	return m_executor.Execute(context, "ExtrudeSketch", ExecutionPolicy::CompleteOperation,
@@ -62,17 +162,34 @@ grpc::Status SolidWorksService::ExtrudeSketch(grpc::ServerContext* context,
 		// overrides both.
 		const bool midPlane = !throughAll && request->mid_plane();
 		const VARIANT_BOOL reverse = (!midPlane && request->reverse_direction()) ? VARIANT_TRUE : VARIANT_FALSE;
-		const long endCondition = throughAll ? swEndCondThroughAll : midPlane ? swEndCondMidPlane : swEndCondBlind;
+		long endCondition = throughAll ? swEndCondThroughAll : midPlane ? swEndCondMidPlane : swEndCondBlind;
+		VARIANT_BOOL offsetBeyond = VARIANT_FALSE;
+		ATL::CComPtr<IModelDocExtension> ext;
+		ExtrudeTarget target;
+		if (upTo)
+		{
+			if (grpc::Status status = GetExtension(doc, ext); !status.ok())
+				return status;
+			if (grpc::Status status = ResolveExtrudeEnd(swApp, doc, ext, request->up_to(), sketchData, target);
+				!status.ok())
+				return status;
+			endCondition = target.endCondition;
+			depth = target.offset;
+			offsetBeyond = target.beyond ? VARIANT_TRUE : VARIANT_FALSE;
+		}
 
 		// FeatureExtrusion3 / FeatureCut4 extrude whatever profile is selected.
 		ATL::CComPtr<IFeature> extrusion;
 		bool notSelected = false;
+		grpc::Status endSelected;
 		auto create = [&](VARIANT_BOOL dir) -> HRESULT {
 			HRESULT selectHr = doc->ClearSelection2(VARIANT_TRUE);
 			if (FAILED(selectHr))
 				return selectHr;
+			if (upTo && !(endSelected = SelectExtrudeEnd(doc, ext, target)).ok())
+				return S_OK;
 			VARIANT_BOOL selected = VARIANT_FALSE;
-			selectHr = sketch->Select2(VARIANT_FALSE, 0, &selected);
+			selectHr = sketch->Select2(VARIANT_TRUE, 0, &selected);
 			if (FAILED(selectHr))
 				return selectHr;
 			notSelected = !selected;
@@ -94,7 +211,7 @@ grpc::Status SolidWorksService::ExtrudeSketch(grpc::ServerContext* context,
 					VARIANT_FALSE,      // Ddir2
 					0.0,                // Dang1
 					0.0,                // Dang2
-					VARIANT_FALSE,      // OffsetReverse1
+					offsetBeyond,       // OffsetReverse1: past the surface
 					VARIANT_FALSE,      // OffsetReverse2
 					VARIANT_FALSE,      // TranslateSurface1
 					VARIANT_FALSE,      // TranslateSurface2
@@ -123,7 +240,7 @@ grpc::Status SolidWorksService::ExtrudeSketch(grpc::ServerContext* context,
 				VARIANT_FALSE,      // Ddir2
 				0.0,                // Dang1
 				0.0,                // Dang2
-				VARIANT_FALSE,      // OffsetReverse1
+				offsetBeyond,       // OffsetReverse1: past the surface
 				VARIANT_FALSE,      // OffsetReverse2
 				VARIANT_FALSE,      // TranslateSurface1
 				VARIANT_FALSE,      // TranslateSurface2
@@ -139,9 +256,11 @@ grpc::Status SolidWorksService::ExtrudeSketch(grpc::ServerContext* context,
 		// A cut goes against the sketch normal by default: into the material for
 		// a sketch on a face, but into nothing for a sketch on a plane with the
 		// material on its normal side. Unless a direction was asked for, try the
-		// other way before giving up (a failed attempt creates nothing).
+		// other way before giving up (a failed attempt creates nothing). So does
+		// anything up to a body or an offset on the other side of the sketch; up
+		// to a surface, SolidWorks finds the side itself.
 		bool flipped = false;
-		if (SUCCEEDED(hr) && !notSelected && !extrusion && cut && !midPlane && !reverse)
+		if (SUCCEEDED(hr) && endSelected.ok() && !notSelected && !extrusion && (cut || upTo) && !midPlane && !reverse)
 		{
 			hr = create(VARIANT_TRUE);
 			flipped = SUCCEEDED(hr) && extrusion;
@@ -149,8 +268,12 @@ grpc::Status SolidWorksService::ExtrudeSketch(grpc::ServerContext* context,
 		doc->ClearSelection2(VARIANT_TRUE);
 		if (FAILED(hr))
 			return ComError(cut ? "IFeatureManager::FeatureCut4" : "IFeatureManager::FeatureExtrusion3", hr);
+		if (!endSelected.ok())
+			return endSelected;
 		if (notSelected)
 			return grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks wouldn't select the sketch");
+		const std::string endHint = upTo ? ", and what it goes up to must lie off the sketch plane and across the "
+			"whole profile, seen along the sketch normal" : "";
 		if (!extrusion)
 		{
 			const std::string textHint = sketchData && HasSketchText(sketchData)
@@ -160,11 +283,14 @@ grpc::Status SolidWorksService::ExtrudeSketch(grpc::ServerContext* context,
 					"SolidWorks couldn't cut with " + ToUtf8(sketchName) +
 					" -- the sketch must contain a closed, non-self-intersecting profile, and the cut "
 					"must pass through material" +
-					std::string(midPlane || reverse ? "" : " (tried both directions)") + textHint);
+					std::string(midPlane || reverse ? "" : " (tried both directions)") + endHint + textHint);
 			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
 				"SolidWorks couldn't extrude " + ToUtf8(sketchName) +
-				" -- the sketch must contain a closed, non-self-intersecting profile" + textHint);
+				" -- the sketch must contain a closed, non-self-intersecting profile" + endHint + textHint);
 		}
+		if (upTo)
+			if (grpc::Status status = KeepIfRebuilt(doc, extrusion, "check what it goes up to" + endHint); !status.ok())
+				return status;
 
 		ATL::CComBSTR featureName;
 		hr = extrusion->get_Name(&featureName);
