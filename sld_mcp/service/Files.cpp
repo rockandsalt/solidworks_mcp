@@ -54,21 +54,21 @@ namespace
 		double m_angle = 0.0;
 	};
 
-	// Sets the STL options asked for; `prefs` and `mesh` put the user's back.
-	// Each is read back: an STL doesn't say its unit, so one in the wrong unit
-	// would go unnoticed.
-	grpc::Status ApplyStlOptions(ISldWorks* swApp, IModelDoc2* doc, const sld_mcp::v1::StlExport& stl,
-		PreferenceToggles& prefs, std::optional<StlMeshRestore>& mesh)
+	grpc::Status Refused(const std::string& message)
 	{
-		auto refused = [](const std::string& message) {
-			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, message);
-		};
-		if (stl.has_quality() || stl.has_deviation() || stl.has_angle())
-		{
-			mesh.emplace(swApp);
-			if (!mesh->Read())
-				return refused("couldn't read SolidWorks' STL options, to put them back after the export");
-		}
+		return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, message);
+	}
+
+	// Sets the STL mesh options asked for, each read back; `mesh` puts the
+	// user's back.
+	grpc::Status ApplyStlMesh(ISldWorks* swApp, IModelDoc2* doc, const sld_mcp::v1::StlExport& stl,
+		std::optional<StlMeshRestore>& mesh)
+	{
+		if (!stl.has_quality() && !stl.has_deviation() && !stl.has_angle())
+			return grpc::Status::OK;
+		mesh.emplace(swApp);
+		if (!mesh->Read())
+			return Refused("couldn't read SolidWorks' STL options, to put them back after the export");
 		VARIANT_BOOL ok = VARIANT_FALSE;
 		if (stl.has_quality())
 		{
@@ -76,7 +76,7 @@ namespace
 			long now = -1;
 			swApp->GetUserPreferenceIntegerValue(swSTLQuality, &now);
 			if (now != stl.quality())
-				return refused("SolidWorks didn't take the STL quality (swSTLQuality_e " +
+				return Refused("SolidWorks didn't take the STL quality (swSTLQuality_e " +
 					std::to_string(stl.quality()) + ", it reads " + std::to_string(now) + ")");
 		}
 		if (stl.has_deviation())
@@ -84,14 +84,14 @@ namespace
 			ATL::CComPtr<IModelDoc2> active;
 			swApp->get_IActiveDoc2(&active);
 			if (!SameObject(active, doc))
-				return refused("SolidWorks scales the STL deviation to the active document -- open_document this one "
+				return Refused("SolidWorks scales the STL deviation to the active document -- open_document this one "
 					"first, or use a quality preset");
 			swApp->SetUserPreferenceDoubleValue(swSTLDeviation, StlDeviationToSet(stl.deviation()), &ok);
 			double now = -1.0;
 			swApp->GetUserPreferenceDoubleValue(swSTLDeviation, &now);
 			// The steps are wide near the size of the model, and infinite past it.
 			if (!(std::abs(now - stl.deviation()) <= 0.1 * stl.deviation()))
-				return refused("SolidWorks can't use an STL deviation of " + std::to_string(stl.deviation() * 1000.0) +
+				return Refused("SolidWorks can't use an STL deviation of " + std::to_string(stl.deviation() * 1000.0) +
 					" mm for a model of this size (it would be " + std::to_string(now * 1000.0) + " mm)");
 		}
 		if (stl.has_angle())
@@ -100,25 +100,27 @@ namespace
 			double now = -1.0;
 			swApp->GetUserPreferenceDoubleValue(swSTLAngleTolerance, &now);
 			if (!(std::abs(now - stl.angle()) <= 1e-4))
-				return refused("SolidWorks didn't take the STL angle of " + std::to_string(stl.angle()) +
+				return Refused("SolidWorks didn't take the STL angle of " + std::to_string(stl.angle()) +
 					" rad (it reads " + std::to_string(now) + ")");
 		}
-		if (stl.has_length_unit())
-		{
-			prefs.SetInteger(swExportStlUnits, stl.length_unit());
-			long now = -1;
-			swApp->GetUserPreferenceIntegerValue(swExportStlUnits, &now);
-			if (now != stl.length_unit())
-				return refused("SolidWorks didn't take the STL unit (swLengthUnit_e " +
-					std::to_string(stl.length_unit()) + ", it reads " + std::to_string(now) + ")");
-		}
+		return grpc::Status::OK;
+	}
+
+	// Sets the STL options asked for; `prefs` and `mesh` put the user's back.
+	// Each is read back: an STL doesn't say its unit, so one in the wrong unit
+	// would go unnoticed.
+	grpc::Status ApplyStlOptions(ISldWorks* swApp, IModelDoc2* doc, const sld_mcp::v1::StlExport& stl,
+		PreferenceToggles& prefs, std::optional<StlMeshRestore>& mesh)
+	{
+		if (grpc::Status status = ApplyStlMesh(swApp, doc, stl, mesh); !status.ok())
+			return status;
+		if (stl.has_length_unit() && !prefs.SetInteger(swExportStlUnits, stl.length_unit()))
+			return Refused("SolidWorks didn't take the STL unit (swLengthUnit_e " +
+				std::to_string(stl.length_unit()) + ")");
 		// Else an assembly becomes a file per component under other names, unchecked
 		// for overwriting, and none at the path.
-		prefs.Set(swSTLComponentsIntoOneFile, true);
-		VARIANT_BOOL oneFile = VARIANT_FALSE;
-		swApp->GetUserPreferenceToggle(swSTLComponentsIntoOneFile, &oneFile);
-		if (!oneFile)
-			return refused("SolidWorks didn't take the option to save all components in one STL file");
+		if (!prefs.Set(swSTLComponentsIntoOneFile, true))
+			return Refused("SolidWorks didn't take the option to save all components in one STL file");
 		return grpc::Status::OK;
 	}
 
@@ -652,8 +654,13 @@ grpc::Status SolidWorksService::SaveDocument(grpc::ServerContext* context,
 		}
 		std::optional<StlMeshRestore> stlMesh;
 		if (!inPlace && request->has_stl())
+		{
 			if (const grpc::Status status = ApplyStlOptions(swApp, doc, request->stl(), prefs, stlMesh); !status.ok())
 				return status;
+			long unit = 0;
+			if (SUCCEEDED(swApp->GetUserPreferenceIntegerValue(swExportStlUnits, &unit)))
+				response->set_stl_length_unit(static_cast<int32_t>(unit));
+		}
 
 		// An imported assembly's parts have never been saved (there's no file
 		// at their path yet): Save As writes them into the working directory
@@ -772,20 +779,12 @@ grpc::Status SolidWorksService::OpenDocument(grpc::ServerContext* context,
 				const WorkingDirectory folder(swApp, file.parent_path());
 				PreferenceToggles prefs(swApp);
 				prefs.Set(swMultiCAD_Enable3DInterconnect, false);
-				if (request->has_stl_unit())
-				{
-					prefs.SetInteger(swImportStlVrmlModelType, swImportStlVrmlModelType_Solid);
-					prefs.SetInteger(swImportStlVrmlUnits, request->stl_unit());
-					prefs.Set(swVrmlStlImportAsPSMesh, false);
-					prefs.Set(swVrmlStlImportSegmented, false);
-					long modelType = -1;
-					long unit = -1;
-					swApp->GetUserPreferenceIntegerValue(swImportStlVrmlModelType, &modelType);
-					swApp->GetUserPreferenceIntegerValue(swImportStlVrmlUnits, &unit);
-					if (modelType != swImportStlVrmlModelType_Solid || unit != request->stl_unit())
-						return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
-							"SolidWorks didn't take the options to import an STL as a solid in that unit");
-				}
+				if (request->has_stl_unit() &&
+					!(prefs.SetInteger(swImportStlVrmlModelType, swImportStlVrmlModelType_Solid) &&
+						prefs.SetInteger(swImportStlVrmlUnits, request->stl_unit()) &&
+						prefs.Set(swVrmlStlImportAsPSMesh, false) &&
+						prefs.Set(swVrmlStlImportSegmented, false)))
+					return Refused("SolidWorks didn't take the options to import an STL as a solid in that unit");
 				hr = swApp->LoadFile4(path, ATL::CComBSTR(L"r"), nullptr, &errors, &doc);
 			}
 			if (FAILED(hr))

@@ -46,23 +46,28 @@ namespace sld_mcp::service
 		PreferenceToggles(const PreferenceToggles&) = delete;
 		PreferenceToggles& operator=(const PreferenceToggles&) = delete;
 
-		void Set(long preference, bool on)
+		// Set and SetInteger: whether SolidWorks took the value (it reads back).
+		bool Set(long preference, bool on)
 		{
 			VARIANT_BOOL previous = VARIANT_FALSE;
 			if (FAILED(m_app->GetUserPreferenceToggle(preference, &previous)))
-				return;
+				return false;
 			m_saved.emplace_back(preference, previous);
 			m_app->SetUserPreferenceToggle(preference, on ? VARIANT_TRUE : VARIANT_FALSE);
+			VARIANT_BOOL now = VARIANT_FALSE;
+			return SUCCEEDED(m_app->GetUserPreferenceToggle(preference, &now)) && (now != VARIANT_FALSE) == on;
 		}
 
-		void SetInteger(long preference, long value)
+		bool SetInteger(long preference, long value)
 		{
 			long previous = 0;
 			if (FAILED(m_app->GetUserPreferenceIntegerValue(preference, &previous)))
-				return;
+				return false;
 			m_savedIntegers.emplace_back(preference, previous);
 			VARIANT_BOOL ok = VARIANT_FALSE;
 			m_app->SetUserPreferenceIntegerValue(preference, value, &ok);
+			long now = 0;
+			return SUCCEEDED(m_app->GetUserPreferenceIntegerValue(preference, &now)) && now == value;
 		}
 
 		void SetDouble(long preference, double value)

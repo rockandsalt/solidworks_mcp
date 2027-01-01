@@ -346,8 +346,11 @@ impl SolidWorksTools {
                     ..Default::default()
                 })
                 .await
-                .map_err(|status| self.addin_error(status))?;
-            text += files::stl_bodies_text(&model.bodies);
+                .map_err(|status| self.addin_error(status));
+            text += &files::stl_bodies_text(match &model {
+                Ok(model) => Ok(&model.bodies),
+                Err(error) => Err(&error.message),
+            });
         }
         Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
     }

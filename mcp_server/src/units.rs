@@ -125,6 +125,35 @@ fn length_unit(sw: i32) -> LengthUnit {
     }
 }
 
+/// A length unit's (swLengthUnit_e) name, e.g. "inches".
+pub fn unit_name(sw: i32) -> &'static str {
+    length_unit(sw).plural
+}
+
+/// A unit an STL's coordinates can be in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StlUnits {
+    Mm,
+    Cm,
+    M,
+    In,
+    Ft,
+}
+
+impl StlUnits {
+    /// swLengthUnit_e, as `length_unit` takes.
+    pub fn sw(self) -> i32 {
+        match self {
+            StlUnits::Mm => 0,
+            StlUnits::Cm => 1,
+            StlUnits::M => 2,
+            StlUnits::In => 3,
+            StlUnits::Ft => 4,
+        }
+    }
+}
+
 /// Whether a document shows millimeters (or nothing is known about it).
 pub fn is_mm(units: Option<&proto::DocumentUnits>) -> bool {
     units.is_none_or(|u| u.length_unit == 0)

@@ -1,8 +1,9 @@
-//! Checks an STL before SolidWorks imports it. A facet with a blank normal
-//! makes it open a message box, which blocks every call until someone clicks
-//! OK, and a large mesh outlasts the request timeout. Whether the mesh is closed
-//! is SolidWorks' to say: its own exports have corners partway along a
-//! neighbor's edge, so counting edges refuses good files (docs/notes/files.md).
+//! Checks an STL before SolidWorks imports it. A blank normal, an ASCII file
+//! with "normal" in its name or bytes after a binary file's triangles block
+//! it, and so every call, until someone steps in, and a large mesh outlasts
+//! the request timeout. Whether the mesh is closed is SolidWorks' to say: its
+//! own exports have corners partway along a neighbor's edge, so counting edges
+//! refuses good files (docs/notes/files.md).
 
 type Normal = [f32; 3];
 
@@ -19,14 +20,33 @@ fn normals(data: &[u8]) -> Result<Vec<Normal>, String> {
                 .collect());
         }
     }
-    let damaged = || "it isn't a whole STL file (cut off or damaged?)".to_string();
-    let text = std::str::from_utf8(data).map_err(|_| damaged())?;
-    let mut words = text.split_ascii_whitespace();
+    let damaged = || {
+        "it isn't a whole STL file (cut off, damaged, or with extra bytes at the end?)".to_string()
+    };
+    // Text has no zero byte, a binary file of the wrong size always does.
+    if data.contains(&0) {
+        return Err(damaged());
+    }
+    let text = String::from_utf8_lossy(data).to_ascii_lowercase();
+    let is_name = |line: &&str, word| line.split_ascii_whitespace().next() == Some(word);
+    if let Some(name) = text.lines().find(|line| is_name(line, "solid"))
+        && let Some(word) = ["normal", "vertex"].iter().find(|w| name.contains(**w))
+    {
+        return Err(format!(
+            "its name (the first line, after \"solid\") contains \"{word}\", which SolidWorks takes \
+             for part of the mesh -- change that line to just \"solid\", in a copy of the file"
+        ));
+    }
+    // The name at the end does no harm.
+    let mut words = text
+        .lines()
+        .filter(|line| !is_name(line, "solid") && !is_name(line, "endsolid"))
+        .flat_map(str::split_ascii_whitespace);
     let mut normals = Vec::new();
     let mut corners = 0;
     while let Some(word) = words.next() {
-        let normal = word.eq_ignore_ascii_case("normal");
-        if normal || word.eq_ignore_ascii_case("vertex") {
+        let normal = word == "normal";
+        if normal || word == "vertex" {
             let mut next = || words.next()?.parse::<f32>().ok();
             let (Some(x), Some(y), Some(z)) = (next(), next(), next()) else {
                 return Err(damaged());
@@ -57,11 +77,14 @@ pub fn check(data: &[u8], max_triangles: usize) -> Result<(), String> {
             normals.len()
         ));
     }
-    let blank = normals.iter().filter(|&&n| n == [0.0; 3]).count();
+    let blank = normals
+        .iter()
+        .filter(|&&n| n == [0.0; 3] || n.iter().any(|c| !c.is_finite()))
+        .count();
     if blank > 0 {
         return Err(format!(
-            "{blank} of its {} triangles have a blank normal (0 0 0), which stops SolidWorks with a \
-             message box -- export it again with normals",
+            "{blank} of its {} triangles have a blank normal (0 0 0 or not a number), which \
+             stops SolidWorks with a message box -- export it again with normals",
             normals.len()
         ));
     }
@@ -111,19 +134,42 @@ pub mod tests {
         assert_eq!(check(ascii(4).as_bytes(), 4), Ok(()));
     }
 
+    fn named(start: &[u8], end: &[u8]) -> Vec<u8> {
+        let text = ascii(4);
+        let facets = &text["solid t".len()..text.len() - "t\n".len()];
+        [b"solid ", start, facets.as_bytes(), end].concat()
+    }
+
+    #[test]
+    fn names_solidworks_reads_as_mesh_are_refused() {
+        for name in [&b"facet block"[..], b"caf\xe9", b""] {
+            assert_eq!(check(&named(name, name), 4), Ok(()), "{name:?}");
+        }
+        assert_eq!(check(&named(b"t", b"normal vertex"), 4), Ok(()));
+        for name in ["normal bracket", "Normalized", "my_vertex.1"] {
+            let err = check(&named(name.as_bytes(), b"t"), 4).unwrap_err();
+            assert!(err.contains("its name"), "{name}: {err}");
+        }
+    }
+
     #[test]
     fn blank_normals_size_and_damage_are_refused() {
         let text = ascii(4).replacen("normal 0 0 1", "normal 0 -0 0", 1);
         let mut blank = binary(4);
         blank[84..96].fill(0);
-        for data in [text.into_bytes(), blank] {
+        let mut nan = binary(4);
+        nan[84..88].copy_from_slice(&f32::NAN.to_le_bytes());
+        for data in [text.into_bytes(), blank, nan] {
             let err = check(&data, 4).unwrap_err();
             assert!(err.contains("1 of its 4 triangles have a blank"), "{err}");
         }
         assert!(check(&binary(4), 3).unwrap_err().contains("4 triangles"));
         assert!(check(&binary(0), 4).unwrap_err().contains("no triangles"));
         let whole = binary(4);
-        assert!(check(&whole[..whole.len() - 1], 4).is_err());
+        for data in [&whole[..whole.len() - 1], &[&whole[..], &[0; 2]].concat()] {
+            let err = check(data, 4).unwrap_err();
+            assert!(err.contains("isn't a whole STL"), "{err}");
+        }
         assert!(check(ascii(4).replacen("vertex", "", 1).as_bytes(), 4).is_err());
         assert!(check(b"solid\nfacet normal 1 2\n", 4).is_err());
     }

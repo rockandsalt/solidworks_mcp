@@ -15,7 +15,7 @@ use serde::Deserialize;
 
 use crate::addin::proto;
 use crate::inspect::MM_PER_M;
-use crate::units::{self, UnitsParams};
+use crate::units::{self, StlUnits, UnitsParams};
 use proto::DocumentType;
 
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
@@ -71,25 +71,12 @@ pub enum StlQuality {
     Fine,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum StlUnits {
-    Mm,
-    Cm,
-    M,
-    In,
-    Ft,
-}
-
-impl StlUnits {
-    /// swLengthUnit_e.
+impl StlQuality {
+    /// swSTLQuality_e.
     fn sw(self) -> i32 {
         match self {
-            StlUnits::Mm => 0,
-            StlUnits::Cm => 1,
-            StlUnits::M => 2,
-            StlUnits::In => 3,
-            StlUnits::Ft => 4,
+            StlQuality::Coarse => 1,
+            StlQuality::Fine => 2,
         }
     }
 }
@@ -358,7 +345,9 @@ pub fn is_absolute(path: &str) -> bool {
         || path.starts_with("\\\\")
 }
 
-fn checked_path(path: &str) -> Result<&str, McpError> {
+/// An absolute path, with backslashes: SolidWorks can't import a file given
+/// with forward slashes.
+fn checked_path(path: &str) -> Result<String, McpError> {
     let path = path.trim();
     if path.is_empty() {
         return Err(invalid("the path is empty".into()));
@@ -373,7 +362,7 @@ fn checked_path(path: &str) -> Result<&str, McpError> {
                 .unwrap_or("part.SLDPRT")
         )));
     }
-    Ok(path)
+    Ok(path.replace('/', "\\"))
 }
 
 /// The SaveDocument request for `params`, after checking the path, its
@@ -401,7 +390,7 @@ pub fn save_request(params: &SaveDocumentParams) -> Result<proto::SaveDocumentRe
             ..Default::default()
         });
     };
-    let path = checked_path(path)?;
+    let path = &checked_path(path)?;
     let format = format_of(path).ok_or_else(|| {
         invalid(format!(
             "can't tell the format from {path:?} -- end it with one of {}",
@@ -499,10 +488,7 @@ fn stl_export(
         params.stl_angle_deg,
     ) {
         (quality, None, None) => {
-            stl.quality = quality.map(|q| match q {
-                StlQuality::Coarse => 1,
-                StlQuality::Fine => 2,
-            });
+            stl.quality = quality.map(StlQuality::sw);
         }
         (None, Some(deviation), Some(angle)) => {
             if !(deviation.is_finite() && deviation > 0.0) {
@@ -528,10 +514,14 @@ fn stl_export(
 /// (78,000 triangles took 26 s, and the time grows evenly).
 const MAX_STL_TRIANGLES: usize = 100_000;
 
+/// A file larger than this has more triangles than that, also as text (about
+/// 250 bytes each): refused without reading it.
+const MAX_STL_BYTES: u64 = 500 * MAX_STL_TRIANGLES as u64;
+
 /// The OpenDocument request for `params`: the type comes from the extension,
 /// and a STEP / IGES / Parasolid / STL file is imported.
 pub fn open_request(params: &OpenDocumentParams) -> Result<proto::OpenDocumentRequest, McpError> {
-    let path = checked_path(&params.path)?;
+    let path = &checked_path(&params.path)?;
     let format = format_of(path)
         .filter(|f| f.native || f.import)
         .ok_or_else(|| {
@@ -566,8 +556,16 @@ pub fn open_request(params: &OpenDocumentParams) -> Result<proto::OpenDocumentRe
         return Err(invalid(format!("there's no file {path}")));
     }
     if stl {
-        let data =
-            std::fs::read(path).map_err(|e| invalid(format!("couldn't read {path}: {e}")))?;
+        let unreadable = |e| invalid(format!("couldn't read {path}: {e}"));
+        let size = std::fs::metadata(path).map_err(unreadable)?.len();
+        if size > MAX_STL_BYTES {
+            return Err(invalid(format!(
+                "can't import {path}: it's {} MB, and SolidWorks takes too long to import more than \
+                 {MAX_STL_TRIANGLES} triangles -- use a coarser mesh",
+                size / 1_000_000
+            )));
+        }
+        let data = std::fs::read(path).map_err(unreadable)?;
         crate::stl::check(&data, MAX_STL_TRIANGLES)
             .map_err(|why| invalid(format!("can't import {path}: {why}")))?;
     }
@@ -632,13 +630,18 @@ pub fn close_reply_text(reply: &proto::CloseDocumentResponse) -> String {
 /// an existing .SLDPRT / .SLDASM.
 pub fn component_file(path: &str) -> Result<String, McpError> {
     let path = checked_path(path)?;
-    format_of(path)
+    format_of(&path)
         .filter(|f| f.native && f.types[0] != DocumentType::Drawing)
-        .ok_or_else(|| invalid(format!("only parts (.SLDPRT) and assemblies (.SLDASM) go into an assembly; {path:?} isn't one")))?;
-    if !Path::new(path).is_file() {
+        .ok_or_else(|| {
+            invalid(format!(
+                "only parts (.SLDPRT) and assemblies (.SLDASM) go into an assembly; {path:?} isn't \
+                 one"
+            ))
+        })?;
+    if !Path::new(&path).is_file() {
         return Err(invalid(format!("there's no file {path}")));
     }
-    Ok(path.to_string())
+    Ok(path)
 }
 
 pub fn type_name(t: DocumentType) -> &'static str {
@@ -848,6 +851,17 @@ pub fn save_reply_text(
                 };
             }
         }
+        if let Some(unit) = reply.stl_length_unit {
+            text += &format!("; coordinates in {}", units::unit_name(unit));
+            let asked = request
+                .stl
+                .as_ref()
+                .is_some_and(|s| s.length_unit.is_some());
+            if unit != 0 && !asked {
+                text += ", SolidWorks' own export option. The file doesn't say so, and slicers and \
+                         open_document assume mm: give stl_units to choose";
+            }
+        }
         text
     } else if request.copy {
         format!(
@@ -894,8 +908,8 @@ pub fn open_reply_text(
         format!(
             "imported {} as {}; it's now the active document. Each triangle is a flat face, with \
              no feature history. To check an export, compare the size and volume inspect_model \
-             what=bodies gives with the original's: a wrong stl_units scales them. The position can differ, since SolidWorks may move an \
-             STL it exports to positive coordinates.",
+             what=bodies gives with the original's: a wrong stl_units scales them. The position \
+             can differ, since SolidWorks may move an STL it exports to positive coordinates.",
             file_name(&request.path),
             describe(doc),
         )
@@ -942,13 +956,24 @@ pub fn open_reply_text(
     Ok(text)
 }
 
-/// What the bodies an STL was imported as say about its mesh.
-pub fn stl_bodies_text(bodies: &[proto::BodyInfo]) -> &'static str {
+/// What the bodies an STL was imported as say about its mesh. Without them
+/// (`Err`: why) the import still worked, so that's no error.
+pub fn stl_bodies_text(bodies: Result<&[proto::BodyInfo], &str>) -> String {
+    let bodies = match bodies {
+        Ok(bodies) => bodies,
+        Err(why) => {
+            return format!(
+                "\nCouldn't check whether the mesh is closed ({why}): inspect_model what=bodies \
+                 tells if it came in as solid."
+            );
+        }
+    };
     if !bodies.is_empty() && bodies.iter().all(|b| b.solid) {
-        "\nThe mesh is closed: it came in as solid."
+        "\nThe mesh is closed: it came in as solid.".into()
     } else {
         "\nWARNING: the mesh isn't closed (it has holes or gaps): SolidWorks couldn't make a solid of \
          it, so its volume means nothing."
+            .into()
     }
 }
 
@@ -1253,53 +1278,63 @@ mod tests {
         }
     }
 
-    #[test]
-    fn stl_options() {
-        let path = |extension: &str| {
-            let file = std::env::temp_dir().join(format!("sld_mcp_stl_options.{extension}"));
-            file.to_str().unwrap().to_string()
-        };
-        if !is_absolute(&path("stl")) {
-            return;
-        }
-        let params = |extension: &str| SaveDocumentParams {
-            path: Some(path(extension)),
-            ..Default::default()
-        };
-        assert_eq!(
-            save_request(&params("stl")).unwrap().stl,
-            Some(proto::StlExport::default())
-        );
-        assert_eq!(save_request(&params("step")).unwrap().stl, None);
+    /// Saves to a new .`extension` file with `params`' other options.
+    fn save_as(
+        extension: &str,
+        params: SaveDocumentParams,
+    ) -> Result<proto::SaveDocumentRequest, McpError> {
+        let file = std::env::temp_dir().join(format!("sld_mcp_stl_options.{extension}"));
+        save_request(&SaveDocumentParams {
+            path: Some(file.to_str().unwrap().to_string()),
+            ..params
+        })
+    }
 
-        let fine = |extension: &str| SaveDocumentParams {
+    fn fine_inches() -> SaveDocumentParams {
+        SaveDocumentParams {
             stl_quality: Some(StlQuality::Fine),
             stl_units: Some(StlUnits::In),
-            ..params(extension)
-        };
+            ..Default::default()
+        }
+    }
+
+    fn custom_mesh(deviation: Option<f64>, angle: Option<f64>) -> SaveDocumentParams {
+        SaveDocumentParams {
+            stl_deviation_mm: deviation,
+            stl_angle_deg: angle,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn stl_preset_and_unit_are_sent() {
+        if !is_absolute(std::env::temp_dir().to_str().unwrap()) {
+            return;
+        }
+        let stl = |params| save_as("stl", params).unwrap().stl;
         assert_eq!(
-            save_request(&fine("stl")).unwrap().stl,
+            stl(SaveDocumentParams::default()),
+            Some(proto::StlExport::default())
+        );
+        assert_eq!(
+            stl(fine_inches()),
             Some(proto::StlExport {
                 quality: Some(2),
                 length_unit: Some(3),
                 ..Default::default()
             })
         );
-        assert!(save_request(&fine("3mf")).is_err(), "not an STL");
-        let in_place = SaveDocumentParams {
-            path: None,
-            ..fine("stl")
-        };
-        assert!(save_request(&in_place).is_err(), "no path");
+    }
 
-        let custom = |deviation, angle| {
-            save_request(&SaveDocumentParams {
-                stl_deviation_mm: deviation,
-                stl_angle_deg: angle,
-                ..params("stl")
-            })
-        };
-        let stl = custom(Some(0.05), Some(10.0)).unwrap().stl.unwrap();
+    #[test]
+    fn stl_custom_mesh_needs_both_values_in_range() {
+        if !is_absolute(std::env::temp_dir().to_str().unwrap()) {
+            return;
+        }
+        let stl = save_as("stl", custom_mesh(Some(0.05), Some(10.0)))
+            .unwrap()
+            .stl
+            .unwrap();
         assert_eq!((stl.quality, stl.length_unit), (None, None));
         assert!((stl.deviation.unwrap() - 5e-5).abs() < 1e-12);
         assert!((stl.angle.unwrap() - 10f64.to_radians()).abs() < 1e-12);
@@ -1311,14 +1346,53 @@ mod tests {
             (Some(0.05), Some(0.4)),
             (Some(0.05), Some(31.0)),
         ] {
-            assert!(custom(deviation, angle).is_err(), "{deviation:?} {angle:?}");
+            let refused = save_as("stl", custom_mesh(deviation, angle)).is_err();
+            assert!(refused, "{deviation:?} {angle:?}");
         }
         let both = SaveDocumentParams {
-            stl_deviation_mm: Some(0.05),
-            stl_angle_deg: Some(10.0),
-            ..fine("stl")
+            stl_quality: Some(StlQuality::Fine),
+            ..custom_mesh(Some(0.05), Some(10.0))
         };
-        assert!(save_request(&both).is_err(), "preset and custom");
+        assert!(save_as("stl", both).is_err(), "preset and custom");
+    }
+
+    #[test]
+    fn stl_options_go_with_stl_paths_only() {
+        assert!(save_request(&fine_inches()).is_err(), "no path");
+        if !is_absolute(std::env::temp_dir().to_str().unwrap()) {
+            return;
+        }
+        let step = save_as("step", SaveDocumentParams::default()).unwrap();
+        assert_eq!(step.stl, None);
+        assert!(save_as("3mf", fine_inches()).is_err(), "not an STL");
+    }
+
+    #[test]
+    fn stl_export_reply_names_the_unit() {
+        let text = |asked: Option<i32>, used: i32| {
+            let request = proto::SaveDocumentRequest {
+                path: r"C:\out\block.stl".into(),
+                stl: Some(proto::StlExport {
+                    length_unit: asked,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let reply = proto::SaveDocumentResponse {
+                saved: true,
+                saved_path: request.path.clone(),
+                stl_length_unit: Some(used),
+                ..Default::default()
+            };
+            save_reply_text(&request, &reply).unwrap()
+        };
+        assert!(text(None, 0).ends_with("; coordinates in millimeters"));
+        assert!(text(Some(3), 3).ends_with("; coordinates in inches"));
+        let unasked = text(None, 3);
+        assert!(
+            unasked.contains("in inches") && unasked.contains("give stl_units"),
+            "{unasked}"
+        );
     }
 
     #[test]
@@ -1452,6 +1526,14 @@ mod tests {
         std::fs::write(&stl, b"solid\nfacet normal 0 0").unwrap();
         let err = open(stl_path, false).unwrap_err();
         assert!(err.message.contains("isn't a whole STL"), "{}", err.message);
+        let slashes = stl_path.replace('\\', "/");
+        std::fs::write(&stl, crate::stl::tests::binary(4)).unwrap();
+        assert_eq!(open(&slashes, false).unwrap().path, stl_path);
+        let huge = std::fs::File::create(&stl).unwrap();
+        huge.set_len(MAX_STL_BYTES + 1).unwrap();
+        drop(huge);
+        let err = open(stl_path, false).unwrap_err();
+        assert!(err.message.contains("50 MB"), "{}", err.message);
         std::fs::remove_file(stl).unwrap();
         std::fs::remove_file(file).unwrap();
     }
@@ -1490,10 +1572,11 @@ mod tests {
             solid,
             ..Default::default()
         };
-        assert!(stl_bodies_text(&[body(true), body(true)]).contains("is closed"));
+        assert!(stl_bodies_text(Ok(&[body(true), body(true)])).contains("is closed"));
         for bodies in [vec![], vec![body(true), body(false)]] {
-            assert!(stl_bodies_text(&bodies).contains("isn't closed"));
+            assert!(stl_bodies_text(Ok(&bodies)).contains("isn't closed"));
         }
+        assert!(stl_bodies_text(Err("timed out")).contains("Couldn't check"));
     }
 
     #[test]

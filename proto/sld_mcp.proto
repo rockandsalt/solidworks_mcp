@@ -974,8 +974,8 @@ message SaveDocumentRequest {
 }
 
 // STL export: an assembly's components all go in the one file at the path,
-// whatever the user's option. The others are for this export only (the user's are put back after);
-// unset = the user's. FAILED_PRECONDITION when SolidWorks doesn't take one.
+// whatever the user's option. The others are for this export only (the user's
+// are put back after); unset = the user's. FAILED_PRECONDITION when SolidWorks doesn't take one.
 message StlExport {
   // swSTLQuality_e, coarse or fine. A custom mesh is a deviation and an angle
   // without this, for the active document only.
@@ -1007,6 +1007,9 @@ message SaveDocumentResponse {
   int32 warnings = 5;
   // A drawing's PDF: the sheets asked for, in the drawing's sheet order.
   repeated string pdf_sheets = 6;
+  // An STL: the unit its coordinates are in (swLengthUnit_e), which the file
+  // doesn't say.
+  optional int32 stl_length_unit = 7;
 }
 
 message OpenDocumentRequest {

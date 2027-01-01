@@ -15,6 +15,7 @@
 import math
 import re
 import shutil
+import struct
 import subprocess
 import time
 from pathlib import Path
@@ -261,6 +262,29 @@ count = int.from_bytes(data[80:84], "little")
 r = mcp.call("open_document", path=str(out / "imp-hole.stl"))
 assert "isn't closed" in r.text and not only_body()["solid"], r.text
 mcp.call("close_document", discard_changes=True)
+# An ASCII STL with a Latin-1 letter in its name, given with forward slashes. "normal" in the name
+# would stop SolidWorks with a message box, "vertex" spoil the mesh.
+def ascii_stl(data: bytes, name: bytes) -> bytes:
+    text = [b"solid " + name]
+    for t in range(int.from_bytes(data[80:84], "little")):
+        f = ["%.9g" % v for v in struct.unpack_from("<12f", data, 84 + 50 * t)]
+        text += [f"facet normal {' '.join(f[:3])}".encode(), b"outer loop"]
+        text += [f"vertex {' '.join(f[i:i + 3])}".encode() for i in (3, 6, 9)]
+        text += [b"endloop", b"endfacet"]
+    return b"\n".join(text + [b"endsolid " + name, b""])
+
+
+(out / "imp-ascii.stl").write_bytes(ascii_stl(data, b"caf\xe9"))
+r = mcp.call("open_document", path=(out / "imp-ascii.stl").as_posix())
+assert "mesh is closed" in r.text and only_body()["solid"], r.text
+mcp.call("close_document", discard_changes=True)
+(out / "imp-name.stl").write_bytes(ascii_stl(data, b"My_Vertex.1"))
+r = mcp.call("open_document", path=str(out / "imp-name.stl"), expect_error=True)
+assert "its name" in r.text, r.text
+# Bytes after the last triangle would block SolidWorks.
+(out / "imp-trailing.stl").write_bytes(data + bytes(2))
+r = mcp.call("open_document", path=str(out / "imp-trailing.stl"), expect_error=True)
+assert "extra bytes" in r.text, r.text
 (out / "imp-blank.stl").write_bytes(data[:84] + bytes(12) + data[96:])
 r = mcp.call("open_document", path=str(out / "imp-blank.stl"), expect_error=True)
 assert "blank normal" in r.text, r.text

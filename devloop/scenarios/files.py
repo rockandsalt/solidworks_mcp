@@ -175,6 +175,37 @@ r = mcp.call("save_document", path=str(out / "files-stl-huge.stl"), stl_deviatio
              expect_error=True)
 assert "deviation" in r.text and stl_prefs() == prefs, r.text
 
+# The user's own mesh options, a preset or a custom mesh, are put back after either kind of export.
+# Com $sw with the block active: the deviation follows the active document.
+quality, _, deviation, angle, _ = stl_prefs().split()
+SET_PRESET = "Com $sw SetUserPreferenceIntegerValue @(78, %s) | Out-Null"
+SET_CUSTOM = """Com $sw SetUserPreferenceDoubleValue @(2, [double]%s) | Out-Null
+Com $sw SetUserPreferenceDoubleValue @(3, [double]%s) | Out-Null"""
+try:
+    for kind, code in {"1": SET_PRESET % 1, "2": SET_PRESET % 2, "3": SET_CUSTOM % (0.00002, 0.1)}.items():
+        com(code)
+        users = stl_prefs()
+        assert users.split()[0] == kind, users
+        for i, options in enumerate((dict(stl_quality="coarse"), dict(stl_quality="fine"),
+                                     dict(stl_deviation_mm=0.005, stl_angle_deg=2))):
+            mcp.call("save_document", path=str(out / f"files-stl-user{kind}-{i}.stl"), **options)
+            assert stl_prefs() == users, f"{options}: the user's STL options {users} changed"
+finally:
+    # A hair less than it read, as StlDeviationToSet.
+    com(SET_CUSTOM % (float(deviation) * (1 - 1e-9), angle) if quality == "3" else SET_PRESET % quality)
+assert stl_prefs() == prefs, (stl_prefs(), prefs)
+
+# The unit in the reply, with a warning when it's the user's and not mm.
+units = prefs.split()[1]
+try:
+    com("Com $sw SetUserPreferenceIntegerValue @(211, 3) | Out-Null")
+    r = mcp.call("save_document", path=str(out / "files-stl-unit.stl"))
+    assert "in inches" in r.text and "give stl_units" in r.text, r.text
+    r = mcp.call("save_document", path=str(out / "files-stl-unit-mm.stl"), stl_units="mm")
+    assert r.text.endswith("coordinates in millimeters"), r.text
+finally:
+    com(f"Com $sw SetUserPreferenceIntegerValue @(211, {units}) | Out-Null")
+
 # An assembly in one file, also when the user's option is a file per component.
 mcp.call("save_document", path=str(out / "files-stl-cylinder.SLDPRT"))
 mcp.call("create_assembly")
