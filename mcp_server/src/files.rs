@@ -43,10 +43,59 @@ pub struct SaveDocumentParams {
     /// own PDF export option.
     #[serde(default)]
     pub pdf_color: Option<bool>,
+    /// STL only: mesh quality preset. Default: SolidWorks' own STL export option.
+    #[serde(default)]
+    pub stl_quality: Option<StlQuality>,
+    /// STL only, instead of stl_quality and together with stl_angle_deg: the farthest the mesh
+    /// may be from the true surface, in mm (smaller = finer). Active document only.
+    #[serde(default)]
+    pub stl_deviation_mm: Option<f64>,
+    /// STL only, with stl_deviation_mm: the largest angle between neighboring facets, in
+    /// degrees, 0.5 to 30 (smaller = finer).
+    #[serde(default)]
+    pub stl_angle_deg: Option<f64>,
+    /// STL only: the unit the coordinates are written in. An STL file doesn't say its unit;
+    /// slicers assume mm. Default: SolidWorks' own STL export option.
+    #[serde(default)]
+    pub stl_units: Option<StlUnits>,
+    /// STL of an assembly: true = all its components in the one file at path. Default:
+    /// SolidWorks' own STL export option, which may write a file per component.
+    #[serde(default)]
+    pub stl_one_file: bool,
     /// Which open document: its title, file name or full path (e.g. the part a drawing view
     /// needs, saved without leaving the drawing). Default: the active document.
     #[serde(default)]
     pub document: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StlQuality {
+    Coarse,
+    Fine,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StlUnits {
+    Mm,
+    Cm,
+    M,
+    In,
+    Ft,
+}
+
+impl StlUnits {
+    /// swLengthUnit_e.
+    fn sw(self) -> i32 {
+        match self {
+            StlUnits::Mm => 0,
+            StlUnits::Cm => 1,
+            StlUnits::M => 2,
+            StlUnits::In => 3,
+            StlUnits::Ft => 4,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -343,6 +392,11 @@ pub fn save_request(params: &SaveDocumentParams) -> Result<proto::SaveDocumentRe
                 "pdf_sheets / pdf_color are for exporting a PDF: give a .pdf path".into(),
             ));
         }
+        if has_stl_options(params) {
+            return Err(invalid(
+                "the stl_* options are for exporting an STL: give a .stl path".into(),
+            ));
+        }
         return Ok(proto::SaveDocumentRequest {
             document,
             ..Default::default()
@@ -376,6 +430,7 @@ pub fn save_request(params: &SaveDocumentParams) -> Result<proto::SaveDocumentRe
         copy: params.copy || !format.native,
         allowed_types: format.types.iter().map(|&t| t as i32).collect(),
         pdf: pdf_export(params, format)?,
+        stl: stl_export(params, format)?,
         document,
     })
 }
@@ -412,6 +467,64 @@ fn pdf_export(
         sheets,
         color: params.pdf_color,
     }))
+}
+
+fn has_stl_options(params: &SaveDocumentParams) -> bool {
+    params.stl_quality.is_some()
+        || params.stl_deviation_mm.is_some()
+        || params.stl_angle_deg.is_some()
+        || params.stl_units.is_some()
+        || params.stl_one_file
+}
+
+/// The STL options, if any are given; stl_* for any other format is an error.
+fn stl_export(
+    params: &SaveDocumentParams,
+    format: &Format,
+) -> Result<Option<proto::StlExport>, McpError> {
+    if !has_stl_options(params) {
+        return Ok(None);
+    }
+    if format.name != "STL" {
+        return Err(invalid(format!(
+            "the stl_* options are for an STL export, not {}",
+            format.name
+        )));
+    }
+    let mut stl = proto::StlExport {
+        length_unit: params.stl_units.map(StlUnits::sw),
+        one_file: params.stl_one_file,
+        ..Default::default()
+    };
+    match (
+        params.stl_quality,
+        params.stl_deviation_mm,
+        params.stl_angle_deg,
+    ) {
+        (quality, None, None) => {
+            stl.quality = quality.map(|q| match q {
+                StlQuality::Coarse => 1,
+                StlQuality::Fine => 2,
+            });
+        }
+        (None, Some(deviation), Some(angle)) => {
+            if !(deviation.is_finite() && deviation > 0.0) {
+                return Err(invalid("stl_deviation_mm must be more than 0".into()));
+            }
+            // SolidWorks clamps to these.
+            if !(0.5..=30.0).contains(&angle) {
+                return Err(invalid("stl_angle_deg must be from 0.5 to 30".into()));
+            }
+            stl.deviation = Some(deviation / MM_PER_M);
+            stl.angle = Some(angle.to_radians());
+        }
+        _ => {
+            return Err(invalid(
+                "give stl_quality, or stl_deviation_mm and stl_angle_deg together".into(),
+            ));
+        }
+    }
+    Ok(Some(stl))
 }
 
 /// The OpenDocument request for `params`: the type comes from the extension,
@@ -1104,6 +1217,82 @@ mod tests {
             );
             std::fs::remove_file(existing).unwrap();
         }
+    }
+
+    #[test]
+    fn stl_options() {
+        let path = |extension: &str| {
+            let file = std::env::temp_dir().join(format!("sld_mcp_stl_options.{extension}"));
+            file.to_str().unwrap().to_string()
+        };
+        if !is_absolute(&path("stl")) {
+            return;
+        }
+        let params = |extension: &str| SaveDocumentParams {
+            path: Some(path(extension)),
+            ..Default::default()
+        };
+        assert_eq!(save_request(&params("stl")).unwrap().stl, None);
+
+        let fine = |extension: &str| SaveDocumentParams {
+            stl_quality: Some(StlQuality::Fine),
+            stl_units: Some(StlUnits::In),
+            ..params(extension)
+        };
+        assert_eq!(
+            save_request(&fine("stl")).unwrap().stl,
+            Some(proto::StlExport {
+                quality: Some(2),
+                length_unit: Some(3),
+                ..Default::default()
+            })
+        );
+        assert!(save_request(&fine("3mf")).is_err(), "not an STL");
+        let one_file = |extension: &str| SaveDocumentParams {
+            stl_one_file: true,
+            ..params(extension)
+        };
+        assert_eq!(
+            save_request(&one_file("stl")).unwrap().stl,
+            Some(proto::StlExport {
+                one_file: true,
+                ..Default::default()
+            })
+        );
+        assert!(save_request(&one_file("step")).is_err(), "not an STL");
+        let in_place = SaveDocumentParams {
+            path: None,
+            ..fine("stl")
+        };
+        assert!(save_request(&in_place).is_err(), "no path");
+
+        let custom = |deviation, angle| {
+            save_request(&SaveDocumentParams {
+                stl_deviation_mm: deviation,
+                stl_angle_deg: angle,
+                ..params("stl")
+            })
+        };
+        let stl = custom(Some(0.05), Some(10.0)).unwrap().stl.unwrap();
+        assert_eq!((stl.quality, stl.length_unit), (None, None));
+        assert!((stl.deviation.unwrap() - 5e-5).abs() < 1e-12);
+        assert!((stl.angle.unwrap() - 10f64.to_radians()).abs() < 1e-12);
+        for (deviation, angle) in [
+            (Some(0.05), None),
+            (None, Some(10.0)),
+            (Some(0.0), Some(10.0)),
+            (Some(f64::NAN), Some(10.0)),
+            (Some(0.05), Some(0.4)),
+            (Some(0.05), Some(31.0)),
+        ] {
+            assert!(custom(deviation, angle).is_err(), "{deviation:?} {angle:?}");
+        }
+        let both = SaveDocumentParams {
+            stl_deviation_mm: Some(0.05),
+            stl_angle_deg: Some(10.0),
+            ..fine("stl")
+        };
+        assert!(save_request(&both).is_err(), "preset and custom");
     }
 
     #[test]

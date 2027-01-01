@@ -9,6 +9,120 @@ using namespace sld_mcp::service;
 
 namespace
 {
+	// SolidWorks keeps the STL deviation as a size of the active document over a
+	// whole number, rounded down: writing back the value it reads can lose a
+	// step, a hair less doesn't (seen 2027-01-01, files.md).
+	double StlDeviationToSet(double deviation)
+	{
+		return deviation * (1.0 - 1e-9);
+	}
+
+	// Puts the user's STL mesh options back. Together: a quality preset
+	// overwrites the deviation and angle, and custom quality can't be set, it's
+	// what SolidWorks reads once those two match no preset.
+	class StlMeshRestore
+	{
+	public:
+		explicit StlMeshRestore(ISldWorks* app) : m_app(app)
+		{
+			m_read = SUCCEEDED(app->GetUserPreferenceIntegerValue(swSTLQuality, &m_quality)) &&
+				SUCCEEDED(app->GetUserPreferenceDoubleValue(swSTLDeviation, &m_deviation)) &&
+				SUCCEEDED(app->GetUserPreferenceDoubleValue(swSTLAngleTolerance, &m_angle));
+		}
+		~StlMeshRestore()
+		{
+			if (!m_read)
+				return;
+			VARIANT_BOOL ok = VARIANT_FALSE;
+			if (m_quality != swSTLQuality_Custom)
+			{
+				m_app->SetUserPreferenceIntegerValue(swSTLQuality, m_quality, &ok);
+				return;
+			}
+			m_app->SetUserPreferenceDoubleValue(swSTLDeviation, StlDeviationToSet(m_deviation), &ok);
+			m_app->SetUserPreferenceDoubleValue(swSTLAngleTolerance, m_angle, &ok);
+		}
+		StlMeshRestore(const StlMeshRestore&) = delete;
+		StlMeshRestore& operator=(const StlMeshRestore&) = delete;
+		bool Read() const { return m_read; }
+
+	private:
+		ATL::CComPtr<ISldWorks> m_app;
+		bool m_read = false;
+		long m_quality = 0;
+		double m_deviation = 0.0;
+		double m_angle = 0.0;
+	};
+
+	// Sets the STL options asked for; `prefs` and `mesh` put the user's back.
+	// Each is read back: an STL doesn't say its unit, so one in the wrong unit
+	// would go unnoticed.
+	grpc::Status ApplyStlOptions(ISldWorks* swApp, IModelDoc2* doc, const sld_mcp::v1::StlExport& stl,
+		PreferenceToggles& prefs, std::optional<StlMeshRestore>& mesh)
+	{
+		auto refused = [](const std::string& message) {
+			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, message);
+		};
+		if (stl.has_quality() || stl.has_deviation() || stl.has_angle())
+		{
+			mesh.emplace(swApp);
+			if (!mesh->Read())
+				return refused("couldn't read SolidWorks' STL options, to put them back after the export");
+		}
+		VARIANT_BOOL ok = VARIANT_FALSE;
+		if (stl.has_quality())
+		{
+			swApp->SetUserPreferenceIntegerValue(swSTLQuality, stl.quality(), &ok);
+			long now = -1;
+			swApp->GetUserPreferenceIntegerValue(swSTLQuality, &now);
+			if (now != stl.quality())
+				return refused("SolidWorks didn't take the STL quality (swSTLQuality_e " +
+					std::to_string(stl.quality()) + ", it reads " + std::to_string(now) + ")");
+		}
+		if (stl.has_deviation())
+		{
+			ATL::CComPtr<IModelDoc2> active;
+			swApp->get_IActiveDoc2(&active);
+			if (!SameObject(active, doc))
+				return refused("SolidWorks scales the STL deviation to the active document -- open_document this one "
+					"first, or use a quality preset");
+			swApp->SetUserPreferenceDoubleValue(swSTLDeviation, StlDeviationToSet(stl.deviation()), &ok);
+			double now = -1.0;
+			swApp->GetUserPreferenceDoubleValue(swSTLDeviation, &now);
+			// The steps are wide near the size of the model, and infinite past it.
+			if (!(std::abs(now - stl.deviation()) <= 0.1 * stl.deviation()))
+				return refused("SolidWorks can't use an STL deviation of " + std::to_string(stl.deviation() * 1000.0) +
+					" mm for a model of this size (it would be " + std::to_string(now * 1000.0) + " mm)");
+		}
+		if (stl.has_angle())
+		{
+			swApp->SetUserPreferenceDoubleValue(swSTLAngleTolerance, stl.angle(), &ok);
+			double now = -1.0;
+			swApp->GetUserPreferenceDoubleValue(swSTLAngleTolerance, &now);
+			if (!(std::abs(now - stl.angle()) <= 1e-4))
+				return refused("SolidWorks didn't take the STL angle of " + std::to_string(stl.angle()) +
+					" rad (it reads " + std::to_string(now) + ")");
+		}
+		if (stl.has_length_unit())
+		{
+			prefs.SetInteger(swExportStlUnits, stl.length_unit());
+			long now = -1;
+			swApp->GetUserPreferenceIntegerValue(swExportStlUnits, &now);
+			if (now != stl.length_unit())
+				return refused("SolidWorks didn't take the STL unit (swLengthUnit_e " +
+					std::to_string(stl.length_unit()) + ", it reads " + std::to_string(now) + ")");
+		}
+		if (stl.one_file())
+		{
+			prefs.Set(swSTLComponentsIntoOneFile, true);
+			VARIANT_BOOL now = VARIANT_FALSE;
+			swApp->GetUserPreferenceToggle(swSTLComponentsIntoOneFile, &now);
+			if (!now)
+				return refused("SolidWorks didn't take the option to save all components in one STL file");
+		}
+		return grpc::Status::OK;
+	}
+
 	// The units a document shows its lengths in, and its drafting standard.
 	void ReadUnits(IModelDocExtension* ext, sld_mcp::v1::DocumentUnits* out)
 	{
@@ -537,6 +651,10 @@ grpc::Status SolidWorksService::SaveDocument(grpc::ServerContext* context,
 			if (request->pdf().has_color())
 				prefs.Set(swPDFExportInColor, request->pdf().color());
 		}
+		std::optional<StlMeshRestore> stlMesh;
+		if (!inPlace && request->has_stl())
+			if (const grpc::Status status = ApplyStlOptions(swApp, doc, request->stl(), prefs, stlMesh); !status.ok())
+				return status;
 
 		// An imported assembly's parts have never been saved (there's no file
 		// at their path yet): Save As writes them into the working directory

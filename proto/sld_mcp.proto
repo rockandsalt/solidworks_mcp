@@ -969,6 +969,21 @@ message SaveDocumentRequest {
   // Window title, full path or file name of an open document, in any case.
   // Empty: the active document. Another one is saved without activating it.
   string document = 5;
+  // Set for an STL export with options of its own.
+  StlExport stl = 6;
+}
+
+// STL export options for this export only (the user's are put back after);
+// unset = the user's. FAILED_PRECONDITION when SolidWorks doesn't take one.
+message StlExport {
+  // swSTLQuality_e, coarse or fine. A custom mesh is a deviation and an angle
+  // without this, for the active document only.
+  optional int32 quality = 1;
+  optional double deviation = 2;  // meters
+  optional double angle = 3;      // radians
+  optional int32 length_unit = 4;  // swLengthUnit_e
+  // An assembly's components all in one file; false = the user's option.
+  bool one_file = 5;
 }
 
 message PdfExport {
