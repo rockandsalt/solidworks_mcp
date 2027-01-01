@@ -2,7 +2,6 @@
 #include "pch.h"
 #include "Common.h"
 #include "DimensionHelpers.h"
-#include "DrawingHelpers.h"
 #include "SeedHelpers.h"
 #include "ThreadHelpers.h"
 
@@ -27,32 +26,94 @@ namespace
 		bool endFree = false;
 	};
 
-	// Sets `free` to whether the thread can run out past `edge`, one end of
-	// `cylinder`, judged by the face on the edge's other side.
-	grpc::Status ReadEnd(IEdge* edge, IFace2* cylinder, const Eigen::Vector3d& center, const Eigen::Vector3d& axis,
-		double radius, bool internal, bool& free)
+	// Where the points of the face's mesh are, seen from `end`, a point on the
+	// axis at an end of the cylinder, and `outward`, the axis away from it.
+	std::vector<PointPast> PointsPast(IFace2* face, const Eigen::Vector3d& end, const Eigen::Vector3d& outward)
 	{
+		std::vector<PointPast> out;
+		ATL::CComVariant triangles;
+		if (FAILED(face->GetTessTriangles(VARIANT_TRUE, &triangles)))
+			return out;
+		const std::vector<double> t = comvariant::ToDoubles(triangles);
+		for (size_t i = 0; i + 2 < t.size(); i += 3)
+		{
+			const Eigen::Vector3d p = Eigen::Vector3d(t[i], t[i + 1], t[i + 2]) - end;
+			out.push_back({ p.dot(outward), p.cross(outward).norm() });
+		}
+		return out;
+	}
+
+	// Sets `free` to whether the thread can run out past `edge`, one end of
+	// `cylinder` (`end` and `outward` as for PointsPast), by a pitch: judged by
+	// the face on the edge's other side, then by the rest of the body.
+	grpc::Status ReadEnd(IEdge* edge, IFace2* cylinder, const Eigen::Vector3d& end, const Eigen::Vector3d& outward,
+		double radius, bool internal, double pitch, bool& free)
+	{
+		ATL::CComPtr<IFace2> next;
 		std::vector<double> distances;
 		ATL::CComVariant faces;
 		if (SUCCEEDED(edge->GetTwoAdjacentFaces2(&faces)))
 			for (const auto& disp : comvariant::ToDispatches(faces))
 			{
 				const ATL::CComQIPtr<IFace2> face(disp.p);
-				ATL::CComVariant triangles;
-				if (!face || SameObject(face, cylinder) || FAILED(face->GetTessTriangles(VARIANT_TRUE, &triangles)))
+				if (!face || SameObject(face, cylinder))
 					continue;
-				const std::vector<double> t = comvariant::ToDoubles(triangles);
-				for (size_t i = 0; i + 2 < t.size(); i += 3)
-					distances.push_back((Eigen::Vector3d(t[i], t[i + 1], t[i + 2]) - center).cross(axis).norm());
+				next = face;
+				for (const PointPast& p : PointsPast(face, end, outward))
+					distances.push_back(p.distance);
 			}
 		const std::optional<bool> known = EndIsFree(internal, radius, distances);
 		if (!known)
 			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "couldn't tell what is at an end of the cylinder");
 		free = *known;
+		if (!free)
+			return grpc::Status::OK;
+
+		ATL::CComPtr<IBody2> body;
+		ATL::CComVariant all;
+		HRESULT hr = edge->GetBody(&body);
+		if (FAILED(hr) || !body || FAILED(hr = body->GetFaces(&all)))
+			return ComError("IBody2::GetFaces", hr);
+		for (const auto& disp : comvariant::ToDispatches(all))
+			if (const ATL::CComQIPtr<IFace2> face(disp.p); face && !SameObject(face, cylinder) && !SameObject(face, next) &&
+				BlocksRunOut(radius, pitch, PointsPast(face, end, outward)))
+			{
+				free = false;
+				break;
+			}
 		return grpc::Status::OK;
 	}
 
-	grpc::Status ReadCylinder(IEdge* edge, PersistIds& ids, Cylinder& out)
+	// How near and how far from `start` the edge runs along `axis`: the same,
+	// unless it's slanted or lies on a curved face. Negative against `axis`.
+	bool Reach(IEdge* edge, const Eigen::Vector3d& start, const Eigen::Vector3d& axis, double& nearest, double& farthest)
+	{
+		ATL::CComPtr<ICurve> curve;
+		ATL::CComVariant params;  // [start point, end point, start param, end param, ...]
+		std::vector<double> c;
+		if (FAILED(edge->IGetCurve(&curve)) || !curve || FAILED(edge->GetCurveParams2(&params)) ||
+			(c = comvariant::ToDoubles(params)).size() < 8)
+			return false;
+		nearest = std::numeric_limits<double>::max();
+		farthest = 0.0;
+		constexpr int kSteps = 64;
+		for (int i = 0; i <= kSteps; ++i)
+		{
+			ATL::CComVariant point;
+			std::vector<double> p;
+			if (FAILED(curve->Evaluate2(c[6] + (c[7] - c[6]) * i / kSteps, 0, &point)) ||
+				(p = comvariant::ToDoubles(point)).size() < 3)
+				return false;
+			const double along = (Eigen::Vector3d(p[0], p[1], p[2]) - start).dot(axis);
+			if (std::abs(along) < std::abs(nearest))
+				nearest = along;
+			if (std::abs(along) > std::abs(farthest))
+				farthest = along;
+		}
+		return true;
+	}
+
+	grpc::Status ReadCylinder(IEdge* edge, PersistIds& ids, double pitch, Cylinder& out)
 	{
 		sld_mcp::v1::EdgeInfo circle;
 		InspectEdge(edge, ids, &circle);
@@ -88,30 +149,36 @@ namespace
 
 		// The farthest edge of the wall is its other end.
 		ATL::CComPtr<IEdge> farEdge;
-		double reach = 0.0;
+		double nearest = 0.0;
+		double farthest = 0.0;
 		ATL::CComVariant edges;
 		if (SUCCEEDED(cylinder->GetEdges(&edges)))
 			for (const auto& disp : comvariant::ToDispatches(edges))
 			{
 				const ATL::CComQIPtr<IEdge> other(disp.p);
-				if (!other)
-					continue;
-				sld_mcp::v1::EdgeInfo info;
-				InspectEdge(other, ids, &info);
-				const double along = (ToVector(info.start()) - start).dot(axis);
-				if (std::abs(along) > std::abs(reach))
+				double from = 0.0;
+				double to = 0.0;
+				if (other && Reach(other, start, axis, from, to) && std::abs(to) > std::abs(farthest))
 				{
-					reach = along;
+					nearest = from;
+					farthest = to;
 					farEdge = other;
 				}
 			}
-		if (!farEdge || std::abs(reach) < 1e-7)
+		if (!farEdge || std::abs(farthest) < 1e-7)
 			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "couldn't find the other end of the cylinder");
-		out.length = std::abs(reach);
-		if (grpc::Status status = ReadEnd(edge, cylinder, start, axis, wall.radius(), out.internal, out.startFree);
+		const Eigen::Vector3d away = farthest > 0.0 ? axis : Eigen::Vector3d(-axis);
+		if (grpc::Status status = ReadEnd(edge, cylinder, start, -away, wall.radius(), out.internal, pitch, out.startFree);
 			!status.ok())
 			return status;
-		return ReadEnd(farEdge, cylinder, start, axis, wall.radius(), out.internal, out.endFree);
+		if (grpc::Status status = ReadEnd(farEdge, cylinder, start + farthest * axis, away, wall.radius(), out.internal,
+			pitch, out.endFree);
+			!status.ok())
+			return status;
+		// Right out of a slanted free end, but only up to where a slanted
+		// shoulder begins.
+		out.length = std::abs(out.endFree ? farthest : nearest);
+		return grpc::Status::OK;
 	}
 
 	// SolidWorks takes any size and cuts the profile's first one instead (seen
@@ -163,7 +230,7 @@ grpc::Status SolidWorksService::CutThread(grpc::ServerContext* context,
 
 		PersistIds ids(ext);
 		Cylinder cylinder;
-		if (grpc::Status status = ReadCylinder(edge, ids, cylinder); !status.ok())
+		if (grpc::Status status = ReadCylinder(edge, ids, pitch, cylinder); !status.ok())
 			return status;
 		const double longest = MaxThreadLength(cylinder.length, cylinder.endFree, pitch);
 		if (longest <= 0.0)

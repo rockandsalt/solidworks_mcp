@@ -152,7 +152,7 @@ fn count_of(n: usize, singular: &str) -> String {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct ExtrudeSketchParams {
     /// In millimeters; with mid_plane the total, split evenly across both sides of the sketch
-    /// plane. Needed unless through_all.
+    /// plane. Needed unless through_all or up_to.
     #[serde(default)]
     depth_mm: Option<f64>,
     /// Remove material instead (cut-extrude).
@@ -165,6 +165,13 @@ struct ExtrudeSketchParams {
     /// Cuts: through the whole part instead of to a depth.
     #[serde(default)]
     through_all: bool,
+    /// End at this face ("face:3"), plane ("front", "Plane1") or body ("body:2") instead of at a
+    /// depth.
+    #[serde(default)]
+    up_to: Option<String>,
+    /// With a face or plane in up_to: end this far before it (negative: beyond it).
+    #[serde(default)]
+    offset_mm: Option<f64>,
     /// The sketch, e.g. "Sketch1". Defaults to the newest sketch no feature uses yet.
     #[serde(default)]
     sketch_name: Option<String>,
@@ -882,11 +889,11 @@ impl SolidWorksTools {
     }
 
     #[tool(
-        description = "Extrude a closed sketch of the active part into a solid, merging with any \
-                       body it touches (unless merge=false), or with cut=true remove material to \
-                       a depth or through_all. A cut goes against the sketch normal (into the \
-                       part, for a sketch on its face); if that removes nothing it goes the other \
-                       way and says so."
+        description = "Extrude a closed sketch of the active part to a depth or up_to a face, \
+                       plane or body, into a solid merged with any body it touches (unless \
+                       merge=false), or with cut=true remove material (also through_all). A cut \
+                       goes against the sketch normal (into the part, for a sketch on its face); \
+                       if that removes nothing it goes the other way and says so."
     )]
     async fn extrude_sketch(
         &self,
@@ -899,7 +906,21 @@ impl SolidWorksTools {
             ));
         }
         let separate_body = bodies::separate_body(params.merge, params.cut)?;
-        let depth_mm = match (params.through_all, params.depth_mm) {
+        let up_to = {
+            let ids = self
+                .ids
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            edit::extrude_end(&ids, params.up_to.as_deref(), params.offset_mm)?
+        };
+        if up_to.is_some() && (params.depth_mm.is_some() || params.through_all || params.mid_plane)
+        {
+            return Err(McpError::invalid_params(
+                "up_to replaces depth_mm, through_all and mid_plane: give one of them",
+                None,
+            ));
+        }
+        let depth_mm = match (params.through_all || up_to.is_some(), params.depth_mm) {
             (true, _) => 0.0,
             (false, Some(d)) if d.is_finite() && d > 0.0 => d,
             (false, Some(d)) => {
@@ -910,11 +931,11 @@ impl SolidWorksTools {
             }
             (false, None) if params.cut => {
                 return Err(McpError::invalid_params(
-                    "give depth_mm, or set through_all",
+                    "give depth_mm or up_to, or set through_all",
                     None,
                 ));
             }
-            (false, None) => return Err(McpError::invalid_params("give depth_mm", None)),
+            (false, None) => return Err(McpError::invalid_params("give depth_mm or up_to", None)),
         };
         let sketch_name = params
             .sketch_name
@@ -929,6 +950,7 @@ impl SolidWorksTools {
             cut: params.cut,
             through_all: params.through_all,
             separate_body,
+            up_to,
         };
         let result = self
             .addin
@@ -936,7 +958,9 @@ impl SolidWorksTools {
             .await
             .map_err(|status| self.addin_error(status))?;
 
-        let how = if params.through_all {
+        let how = if let Some(up_to) = &params.up_to {
+            edit::end_text(up_to, params.offset_mm)
+        } else if params.through_all {
             "through all".to_string()
         } else if params.mid_plane {
             format!("{depth_mm} mm (mid-plane)")
@@ -946,7 +970,11 @@ impl SolidWorksTools {
             format!("{depth_mm} mm")
         };
         let (verb, flipped) = match (params.cut, result.direction_flipped) {
-            (false, _) => ("extruding", ""),
+            (false, false) => ("extruding", ""),
+            (false, true) => (
+                "extruding",
+                " It went against the sketch normal (reversed): up_to is on that side.",
+            ),
             (true, false) => ("cutting with", ""),
             (true, true) => (
                 "cutting with",
@@ -955,9 +983,10 @@ impl SolidWorksTools {
         };
         let separate = bodies::separate_text(params.merge);
         Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-            "created {} by {verb} {} {how}{separate}.{flipped}{}",
+            "created {} by {verb} {} {how}{separate}.{flipped}{}{}",
             result.feature_name,
             result.sketch_name,
+            edit::offset_note(result.offset_unchecked),
             sketch_status_note(&result.sketch_name, result.sketch_status())
         ))]))
     }

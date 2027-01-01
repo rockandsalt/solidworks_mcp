@@ -56,7 +56,8 @@ service SolidWorks {
   rpc AddSketchEntities(AddSketchEntitiesRequest) returns (AddSketchEntitiesResponse);
 
   // Extrudes a closed sketch of the active part into a boss (adds material,
-  // merging with any existing body unless separate_body) with a blind end condition.
+  // merging with any existing body unless separate_body), or a cut: blind, mid
+  // plane, through all (cuts), or up to a face, plane or body.
   // Fails with FAILED_PRECONDITION if the active document isn't a part, a
   // sketch is open for editing, or there is no sketch to extrude; and with
   // NOT_FOUND if a named sketch doesn't exist.
@@ -630,7 +631,8 @@ service SolidWorks {
   rpc DiagnoseModel(DiagnoseModelRequest) returns (DiagnoseModelResponse);
 
   // Changes a boss- or cut-extrude of the active part, as Edit Feature
-  // does: end condition (blind, through all, mid plane, up to next),
+  // does: end condition (blind, through all, mid plane, up to next, up to a
+  // face, plane or body),
   // depth, direction, a second direction, draft, and for cuts the side to
   // cut (IExtrudeFeatureData2 + IFeature::ModifyDefinition). Unset fields
   // keep their value; with none set it only reports the definition. All or
@@ -1322,11 +1324,22 @@ message SketchContours {
   int32 open = 2;
 }
 
+// What an extrude ends at, instead of at a depth.
+message ExtrudeEnd {
+  oneof target {
+    GeometryRef surface = 1;  // a face or reference plane
+    bytes body = 2;           // a body, by persist_id
+  }
+  // Faces and planes only, meters: end this far before the surface; negative =
+  // this far beyond it. 0 = at the surface.
+  double offset = 3;
+}
+
 message ExtrudeSketchRequest {
   // Feature-tree name of the sketch to extrude, e.g. "Sketch1". Empty means
   // the most recent sketch not yet used by any feature.
   string sketch_name = 1;
-  // Total extrusion depth, meters. Must be > 0.
+  // Total extrusion depth, meters. Must be > 0. Ignored with up_to.
   double depth = 2;
   // Extrude away from the sketch plane's normal instead of along it.
   // Ignored when mid_plane is set.
@@ -1341,6 +1354,8 @@ message ExtrudeSketchRequest {
   // Not for cuts: make a body of its own instead of merging with the bodies
   // it touches.
   bool separate_body = 7;
+  // End there instead of at `depth`. Not with mid_plane or through_all.
+  ExtrudeEnd up_to = 8;
 }
 
 message ExtrudeSketchResponse {
@@ -1350,10 +1365,14 @@ message ExtrudeSketchResponse {
   string sketch_name = 2;
   // How fully defined that sketch was.
   DefinitionStatus sketch_status = 3;
-  // Cuts only: the default direction (against the sketch normal) removed
-  // nothing, e.g. a sketch on a plane with the material on its normal side,
-  // so the cut went the other way, as reverse_direction would have.
+  // The default direction gave nothing, so it went the other way, as
+  // reverse_direction would have: a cut (against the sketch normal) with the
+  // material on the normal side, or an up_to on the other side of the sketch.
   bool direction_flipped = 4;
+  // An up_to offset before a tilted or curved surface: nobody checked that it
+  // fits between the sketch and the surface. If it doesn't, SolidWorks ends
+  // beyond the surface without an error.
+  bool offset_unchecked = 5;
 }
 
 message RevolveSketchRequest {
@@ -4747,7 +4766,7 @@ enum EndCondition {
   // Cuts, direction 1 only: through all to both sides.
   END_CONDITION_THROUGH_ALL_BOTH = 5;
   // Up to vertex / surface / body, offset from surface, ...: reported (see
-  // raw_end_condition), can't be set.
+  // raw_end_condition), set with EditExtrudeRequest.up_to (not vertex).
   END_CONDITION_OTHER = 6;
 }
 
@@ -4760,6 +4779,8 @@ message ExtrudeDirection {
   // Taper while extruding, radians; 0 = no draft.
   double draft_angle = 4;
   bool draft_outward = 5;
+  // Offset from surface: the offset goes beyond the surface, not short of it.
+  bool offset_beyond = 6;
 }
 
 message ExtrudeDefinition {
@@ -4797,6 +4818,8 @@ message EditExtrudeRequest {
   optional bool both_directions = 8;
   EndCondition end_condition2 = 9;
   optional double depth2 = 10;
+  // Direction 1 ends there. Not with end_condition or depth.
+  ExtrudeEnd up_to = 11;
 }
 
 message EditExtrudeResponse {
@@ -4805,6 +4828,8 @@ message EditExtrudeResponse {
   ExtrudeDefinition after = 2;
   // Other features whose rebuild error is new or different since the edit.
   repeated FeatureProblem new_errors = 3;
+  // As ExtrudeSketchResponse.offset_unchecked.
+  bool offset_unchecked = 4;
 }
 
 message EditMateRequest {

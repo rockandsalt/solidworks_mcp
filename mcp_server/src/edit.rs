@@ -13,6 +13,8 @@ use crate::addin::proto;
 use crate::assembly::{self, MateAlign, MateKind};
 use crate::feature_text;
 use crate::inspect::{IdRegistry, Kind, MM_PER_M, mm, round};
+use crate::mirror::body_id;
+use crate::refgeom::{self, Shape};
 
 fn invalid(message: impl Into<String>) -> McpError {
     McpError::invalid_params(message.into(), None)
@@ -86,6 +88,67 @@ impl From<EndCondition> for proto::EndCondition {
     }
 }
 
+/// What extrude_sketch / edit_extrude `up_to` and `offset_mm` ask for; None without up_to.
+pub fn extrude_end(
+    ids: &IdRegistry,
+    up_to: Option<&str>,
+    offset_mm: Option<f64>,
+) -> Result<Option<proto::ExtrudeEnd>, McpError> {
+    use proto::extrude_end::Target;
+    let Some(up_to) = up_to.map(str::trim) else {
+        return match offset_mm {
+            Some(_) => Err(invalid("offset_mm goes with up_to")),
+            None => Ok(None),
+        };
+    };
+    let offset = offset_mm.unwrap_or(0.0);
+    if !offset.is_finite() {
+        return Err(invalid("offset_mm must be a finite number"));
+    }
+    let target = if Kind::of_id(up_to) == Some(Kind::Body) {
+        if offset != 0.0 {
+            return Err(invalid(
+                "offset_mm needs a face or plane in up_to, not a body",
+            ));
+        }
+        Target::Body(body_id(ids, up_to, "up_to")?)
+    } else {
+        let (surface, shape) = refgeom::geometry_ref(ids, up_to, "up_to")?;
+        if !matches!(shape, Shape::Surface | Shape::Feature) {
+            return Err(invalid(format!(
+                "up_to: {up_to} isn't a face, plane or body -- give a face id (\"face:3\"), a plane \
+                 (\"front\", \"Plane1\") or a body id (\"body:1\")"
+            )));
+        }
+        Target::Surface(surface)
+    };
+    Ok(Some(proto::ExtrudeEnd {
+        target: Some(target),
+        offset: offset / MM_PER_M,
+    }))
+}
+
+/// "up to face:3", "to 2 mm before face:3", for the reply.
+pub fn end_text(up_to: &str, offset_mm: Option<f64>) -> String {
+    let up_to = up_to.trim();
+    match offset_mm {
+        Some(d) if d > 0.0 => format!("to {d} mm before {up_to}"),
+        Some(d) if d < 0.0 => format!("to {} mm beyond {up_to}", -d),
+        _ => format!("up to {up_to}"),
+    }
+}
+
+/// A warning for the reply if the add-in couldn't check that the offset fits.
+pub fn offset_note(unchecked: bool) -> &'static str {
+    if unchecked {
+        " Note: up_to is tilted, curved or not measured from the sketch, so offset_mm wasn't \
+         checked: one larger than the distance ends beyond it instead of before it, without an \
+         error -- check the size with measure or render_views."
+    } else {
+        ""
+    }
+}
+
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 pub struct EditExtrudeParams {
     /// The boss- or cut-extrude: a "feature:N" id from inspect_model or its name, e.g.
@@ -98,6 +161,13 @@ pub struct EditExtrudeParams {
     /// New depth in millimeters (blind / mid_plane).
     #[serde(default)]
     pub depth_mm: Option<f64>,
+    /// Instead of end_condition: end at this face ("face:3"), plane ("front", "Plane1") or
+    /// body ("body:2").
+    #[serde(default)]
+    pub up_to: Option<String>,
+    /// With a face or plane in up_to: end this far before it (negative: beyond it).
+    #[serde(default)]
+    pub offset_mm: Option<f64>,
     /// true: extrude/cut the other way along the sketch normal; false: the default way.
     #[serde(default)]
     pub reverse_direction: Option<bool>,
@@ -126,6 +196,7 @@ impl EditExtrudeParams {
     fn changes_anything(&self) -> bool {
         self.end_condition.is_some()
             || self.depth_mm.is_some()
+            || self.up_to.is_some()
             || self.reverse_direction.is_some()
             || self.draft_deg.is_some()
             || self.draft_outward.is_some()
@@ -156,6 +227,12 @@ pub fn extrude_request(
     {
         return Err(invalid(
             "depth_mm only goes with end_condition \"blind\" or \"mid_plane\"",
+        ));
+    }
+    let up_to = extrude_end(ids, p.up_to.as_deref(), p.offset_mm)?;
+    if up_to.is_some() && (p.end_condition.is_some() || p.depth_mm.is_some()) {
+        return Err(invalid(
+            "up_to replaces end_condition and depth_mm: give one or the other",
         ));
     }
     if let Some(c) = p.end_condition2 {
@@ -199,6 +276,7 @@ pub fn extrude_request(
             .map_or(proto::EndCondition::Unspecified, Into::into)
             .into(),
         depth2: depth_m(p.depth2_mm, "depth2_mm")?,
+        up_to,
     })
 }
 
@@ -226,7 +304,8 @@ fn direction_text(d: &proto::ExtrudeDirection) -> String {
         E::Other | E::Unspecified => {
             let name = raw_end_condition_name(d.raw_end_condition);
             if d.raw_end_condition == 5 {
-                format!("{name} {depth}")
+                let side = if d.offset_beyond { "beyond" } else { "before" };
+                format!("{name} ({depth} {side} it)")
             } else {
                 name
             }
@@ -289,8 +368,8 @@ pub fn extrude_reply_text(
             text += &format!(" Its dimensions: {}.", dims.join(", "));
         }
         if !params.changes_anything() {
-            text += " Nothing was changed: give end_condition, depth_mm, reverse_direction, \
-                     draft_deg, both_directions, ... to change it.";
+            text += " Nothing was changed: give end_condition, depth_mm, up_to, \
+                     reverse_direction, draft_deg, both_directions, ... to change it.";
         }
         return text;
     };
@@ -301,6 +380,7 @@ pub fn extrude_reply_text(
         definition_text(after)
     );
     text += &error_text(after.error_code, after.error_is_warning);
+    text += offset_note(reply.offset_unchecked);
     text += &feature_text::problems_text(&reply.new_errors);
     text += " The model was rebuilt; earlier body ids and coordinates of the changed geometry may \
              be out of date -- inspect_model again.";
@@ -651,6 +731,12 @@ mod tests {
                 ..Default::default()
             },
             EditExtrudeParams {
+                feature: "Cut-Extrude1".into(),
+                up_to: Some("front".into()),
+                depth_mm: Some(5.0),
+                ..Default::default()
+            },
+            EditExtrudeParams {
                 feature: "face:1".into(),
                 depth_mm: Some(3.0),
                 ..Default::default()
@@ -664,6 +750,40 @@ mod tests {
         for p in bad {
             assert!(extrude_request(&ids, &p).is_err(), "{p:?} accepted");
         }
+    }
+
+    #[test]
+    fn extrude_end_takes_faces_planes_and_bodies() {
+        use proto::extrude_end::Target;
+        let mut ids = IdRegistry::default();
+        let face = ids.id_for(Kind::Face, b"f").unwrap();
+        let edge = ids.id_for(Kind::Edge, b"e").unwrap();
+        let body = ids.id_for(Kind::Body, b"b").unwrap();
+        let end = |up_to: &str, offset| extrude_end(&ids, Some(up_to), offset);
+
+        let e = end(&face, Some(-2.0)).unwrap().unwrap();
+        assert!(matches!(e.target, Some(Target::Surface(_))));
+        assert_eq!(e.offset, -0.002);
+        assert!(matches!(
+            end("Plane1", None).unwrap().unwrap().target,
+            Some(Target::Surface(_))
+        ));
+        assert_eq!(
+            end(&body, None).unwrap().unwrap().target,
+            Some(Target::Body(b"b".to_vec()))
+        );
+        assert_eq!(extrude_end(&ids, None, None).unwrap(), None);
+
+        assert!(extrude_end(&ids, None, Some(1.0)).is_err());
+        assert!(end(&edge, None).is_err());
+        assert!(end("origin", None).is_err());
+        assert!(end("face:99", None).is_err());
+        assert!(end(&body, Some(1.0)).is_err());
+        assert!(end(&face, Some(f64::NAN)).is_err());
+
+        assert_eq!(end_text("face:3", None), "up to face:3");
+        assert_eq!(end_text("face:3", Some(2.0)), "to 2 mm before face:3");
+        assert_eq!(end_text("face:3", Some(-2.0)), "to 2 mm beyond face:3");
     }
 
     fn direction(end: proto::EndCondition, depth: f64) -> Option<proto::ExtrudeDirection> {
@@ -691,17 +811,18 @@ mod tests {
         let reply = proto::EditExtrudeResponse {
             before: Some(before.clone()),
             after: Some(after),
-            new_errors: vec![],
+            offset_unchecked: true,
+            ..Default::default()
         };
         let text = extrude_reply_text(&EditExtrudeParams::default(), &reply);
         assert!(
             text.starts_with("changed Cut-Extrude1 (cut-extrude of Sketch2): was blind 3 mm; now through all, reversed."),
             "{text}"
         );
+        assert!(text.contains("offset_mm wasn't checked"), "{text}");
         let reply = proto::EditExtrudeResponse {
             before: Some(before),
-            after: None,
-            new_errors: vec![],
+            ..Default::default()
         };
         let text = extrude_reply_text(&EditExtrudeParams::default(), &reply);
         assert!(

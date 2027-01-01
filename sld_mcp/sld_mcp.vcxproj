@@ -334,6 +334,7 @@
     <ClInclude Include="service\RequestLock.h" />
     <ClInclude Include="service\DimensionHelpers.h" />
     <ClInclude Include="service\DrawingHelpers.h" />
+    <ClInclude Include="service\ExtrudeHelpers.h" />
     <ClInclude Include="service\FeatureTreeHelpers.h" />
     <ClInclude Include="service\ConfigurationHelpers.h" />
     <ClInclude Include="service\ReferenceHelpers.h" />

@@ -104,7 +104,11 @@ fn direction_json(d: &proto::ExtrudeDirection) -> Value {
         E::Other | E::Unspecified => raw_end_condition_name(d.raw_end_condition),
     };
     obj.insert("end_condition".into(), json!(condition));
-    if d.depth > 0.0 {
+    if d.raw_end_condition == 5 {
+        // Offset from surface, signed as edit_extrude's offset_mm.
+        let offset = if d.offset_beyond { -d.depth } else { d.depth };
+        obj.insert("offset_mm".into(), json!(mm(offset)));
+    } else if d.depth > 0.0 {
         obj.insert("depth_mm".into(), json!(mm(d.depth)));
     }
     if d.draft_angle > 0.0 {
@@ -530,6 +534,21 @@ pub fn render(ids: &mut IdRegistry, reply: &proto::InspectFeatureResponse) -> Va
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_offset_reads_as_edit_extrude_takes_it() {
+        let offset = |offset_beyond| {
+            direction_json(&proto::ExtrudeDirection {
+                end_condition: proto::EndCondition::Other.into(),
+                raw_end_condition: 5,
+                depth: 0.004,
+                offset_beyond,
+                ..Default::default()
+            })["offset_mm"]
+                .clone()
+        };
+        assert_eq!((offset(false), offset(true)), (json!(4.0), json!(-4.0)));
+    }
 
     #[test]
     fn request_takes_names_and_feature_ids() {

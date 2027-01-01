@@ -35,12 +35,6 @@ namespace sld_mcp::service
 
 	std::vector<ATL::CComPtr<IAnnotation>> ViewAnnotationList(IView* view);
 
-	// `name` as an absolute path, or as a file in one of the folders the
-	// file-location preference `foldersPref` lists (";"-separated), with or
-	// without `extension` (".drwdot"). NOT_FOUND names the files there are.
-	grpc::Status FindTemplateFile(ISldWorks* swApp, swUserPreferenceStringValue_e foldersPref,
-		const std::string& name, const std::wstring& extension, const std::string& kind, std::wstring& path);
-
 	// A sheet's setup: ISheet::GetProperties2 ([paper size, template,
 	// scale 1, scale 2, first angle, width, height, ...]), its sheet format
 	// file and custom property view.

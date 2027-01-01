@@ -48,6 +48,12 @@ namespace sld_mcp::service
 	grpc::Status CheckHeightAndFont(ITextFormat* format, double height, const std::string& font,
 		const std::string& what);
 
+	// `name` as an absolute path, or as a file in one of the folders the
+	// file-location preference `foldersPref` lists (";"-separated), with or
+	// without `extension` (".drwdot"). NOT_FOUND names the files there are.
+	grpc::Status FindTemplateFile(ISldWorks* swApp, swUserPreferenceStringValue_e foldersPref,
+		const std::string& name, const std::wstring& extension, const std::string& kind, std::wstring& path);
+
 	// The active document, if it's a part or an assembly; `docType` is its
 	// swDocumentTypes_e.
 	grpc::Status GetActiveModel(ISldWorks* swApp, ATL::CComPtr<IModelDoc2>& doc, long& docType);

@@ -110,4 +110,60 @@ disc(4.25, 12, cut=True)
 r, _, _ = cut(4.25, "low", "M10x1.5", 8, 1.5)
 assert "internal thread, 10.5 mm long" in r.text, r.text
 
+# ---- Slanted ends: a plane 20 mm up, tilted 20 degrees about an axis through its middle ------
+def tilted_plane():
+    r = mcp.call("create_reference_geometry", geometry="plane", references=[{"entity": "top", "offset_mm": 20}])
+    up = re.search(r"[Cc]reated (\S+)", r.text).group(1)
+    planes = {f["name"]: f["id"] for f in mcp.call("inspect_model", what="features").json["features"]}
+    r = mcp.call("sketch", shape="line", on=planes[up], points=[[-20, 0], [20, 0]])
+    line = re.search(r"line:\d+", r.text).group(0)
+    r = mcp.call("create_reference_geometry", geometry="plane",
+                 references=[{"entity": planes[up], "angle_deg": 20}, line])
+    return re.search(r"[Cc]reated (\S+)", r.text).group(1)
+
+
+def slant(radius):
+    return radius * math.tan(math.radians(20))
+
+
+# A shaft: the thread runs right out of the slanted end, 20 + 1.82 mm away.
+mcp.call("create_part")
+plane = tilted_plane()
+mcp.call("sketch", shape="circle", plane="top", center=[0, 0, 0], radius_mm=5)
+mcp.call("extrude_sketch", up_to=plane)
+r, _, _ = cut(5, "low", "M10x1.5", 13.3, 1.5)
+length = float(re.search(r"([\d.]+) mm long", r.text).group(1))
+assert abs(length - 20 - slant(5)) < 0.02, r.text
+
+# A blind hole: a pitch before the near side of its slanted bottom.
+disc(15, 40, new=True)
+plane = tilted_plane()
+mcp.call("sketch", shape="circle", plane="top", center=[0, 0, 0], radius_mm=4.25)
+mcp.call("extrude_sketch", cut=True, up_to=plane)
+r, _, _ = cut(4.25, "low", "M10x1.5", 11.3, 1.5)
+length = float(re.search(r"([\d.]+) mm long", r.text).group(1))
+assert abs(length - 20 + slant(4.25) + 1.5) < 0.02, r.text
+
+# ---- A relief groove before a shoulder: narrower than a pitch, the thread stops short of it -----
+def plate_top():
+    """The area of the plate's top, which a thread that runs into it cuts."""
+    [a] = [f["area_mm2"] for f in mcp.call("inspect_model", what="faces", surface_type="plane").json["faces"]
+           if 1100 < f["area_mm2"] < 1250]
+    return a
+
+
+for groove, from_end, from_groove in ((1, "18.5 mm long", 13), (2, "20 mm long", 13.3)):
+    disc(20, 5, new=True)
+    disc(4, 5 + groove)
+    [neck] = [f["id"] for f in mcp.call("inspect_model", what="faces", surface_type="plane").json["faces"]
+              if abs(f["area_mm2"] - 16 * math.pi) < 0.01]
+    mcp.call("sketch", shape="circle", on=neck, center=[0, 0], radius_mm=5)
+    mcp.call("extrude_sketch", depth_mm=20)
+    top = plate_top()
+    for end, expected, turns in (("high", from_end, 12.7), ("low", "20 mm long", from_groove)):
+        r, before, _ = cut(5, end, "M10x1.5", turns, 1.5)
+        assert expected in r.text, (groove, end, r.text)
+        assert abs(plate_top() - top) < 0.01, (groove, end, "cut into the shoulder", top, plate_top())
+        undo_thread(r, before)
+
 print("thread: all checks passed")

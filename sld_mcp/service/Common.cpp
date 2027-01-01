@@ -398,6 +398,63 @@ namespace sld_mcp::service
 		}
 	}
 
+	grpc::Status FindTemplateFile(ISldWorks* swApp, swUserPreferenceStringValue_e foldersPref,
+		const std::string& name, const std::wstring& extension, const std::string& kind, std::wstring& path)
+	{
+		namespace fs = std::filesystem;
+		const fs::path given(std::wstring(FromUtf8(name)));
+		if (given.is_absolute())
+		{
+			std::error_code ec;
+			if (!fs::is_regular_file(given, ec))
+				return grpc::Status(grpc::StatusCode::NOT_FOUND, "there's no " + kind + " " + name);
+			path = given.wstring();
+			return grpc::Status::OK;
+		}
+
+		ATL::CComBSTR folderList;
+		const HRESULT hr = swApp->GetUserPreferenceStringValue(foldersPref, &folderList);
+		if (FAILED(hr))
+			return ComError("ISldWorks::GetUserPreferenceStringValue", hr);
+		std::vector<fs::path> folders;
+		const std::wstring list = folderList.m_str ? folderList.m_str : L"";
+		for (size_t start = 0; start <= list.size();)
+		{
+			const size_t end = std::min(list.find(L';', start), list.size());
+			if (end > start)
+				folders.emplace_back(list.substr(start, end - start));
+			start = end + 1;
+		}
+
+		std::vector<std::string> available;
+		for (const fs::path& folder : folders)
+		{
+			for (const fs::path& candidate : { folder / given, folder / (given.wstring() + extension) })
+			{
+				std::error_code ec;
+				if (fs::is_regular_file(candidate, ec))
+				{
+					path = candidate.wstring();
+					return grpc::Status::OK;
+				}
+			}
+			std::error_code ec;
+			for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
+				if (_wcsicmp(it->path().extension().c_str(), extension.c_str()) == 0)
+					available.push_back(ToUtf8(ATL::CComBSTR(it->path().stem().c_str())));
+		}
+
+		std::string folderNames;
+		std::string there;
+		for (const fs::path& folder : folders)
+			folderNames += (folderNames.empty() ? "" : ", ") + ToUtf8(ATL::CComBSTR(folder.c_str()));
+		for (const std::string& file : available)
+			there += (there.empty() ? "" : ", ") + file;
+		return grpc::Status(grpc::StatusCode::NOT_FOUND,
+			"there's no " + kind + " \"" + name + "\" in " + (folderNames.empty() ? "SolidWorks' folders" : folderNames) +
+			(there.empty() ? std::string(" (it holds none)") : "; there are: " + there));
+	}
+
 	bool SameObject(IUnknown* a, IUnknown* b)
 	{
 		ATL::CComPtr<IUnknown> ia;
