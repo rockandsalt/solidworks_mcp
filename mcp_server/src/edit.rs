@@ -138,6 +138,17 @@ pub fn end_text(up_to: &str, offset_mm: Option<f64>) -> String {
     }
 }
 
+/// A warning for the reply if the add-in couldn't check that the offset fits.
+pub fn offset_note(unchecked: bool) -> &'static str {
+    if unchecked {
+        " Note: up_to is tilted, curved or not measured from the sketch, so offset_mm wasn't \
+         checked: one larger than the distance ends beyond it instead of before it, without an \
+         error -- check the size with measure or render_views."
+    } else {
+        ""
+    }
+}
+
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 pub struct EditExtrudeParams {
     /// The boss- or cut-extrude: a "feature:N" id from inspect_model or its name, e.g.
@@ -369,6 +380,7 @@ pub fn extrude_reply_text(
         definition_text(after)
     );
     text += &error_text(after.error_code, after.error_is_warning);
+    text += offset_note(reply.offset_unchecked);
     text += &feature_text::problems_text(&reply.new_errors);
     text += " The model was rebuilt; earlier body ids and coordinates of the changed geometry may \
              be out of date -- inspect_model again.";
@@ -799,17 +811,18 @@ mod tests {
         let reply = proto::EditExtrudeResponse {
             before: Some(before.clone()),
             after: Some(after),
-            new_errors: vec![],
+            offset_unchecked: true,
+            ..Default::default()
         };
         let text = extrude_reply_text(&EditExtrudeParams::default(), &reply);
         assert!(
             text.starts_with("changed Cut-Extrude1 (cut-extrude of Sketch2): was blind 3 mm; now through all, reversed."),
             "{text}"
         );
+        assert!(text.contains("offset_mm wasn't checked"), "{text}");
         let reply = proto::EditExtrudeResponse {
             before: Some(before),
-            after: None,
-            new_errors: vec![],
+            ..Default::default()
         };
         let text = extrude_reply_text(&EditExtrudeParams::default(), &reply);
         assert!(

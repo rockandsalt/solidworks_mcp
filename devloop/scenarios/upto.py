@@ -136,8 +136,9 @@ edited((0, 40), "now up to surface", up_to=wall_face(40))  # another face, same 
 edited((0, 26), "now offset from surface (4 mm before it)", up_to=wall_face(30), offset_mm=4)
 edited((0, 34), "now offset from surface (4 mm beyond it)", up_to=AHEAD, offset_mm=-4)
 j = mcp.call("inspect_feature", feature=post).json["definition"]["direction1"]
-assert j == {"end_condition": "offset from surface", "depth_mm": 4.0, "offset_beyond": True}, j
+assert j == {"end_condition": "offset from surface", "offset_mm": -4.0}, j
 refused("edit_extrude", "reaches back to the sketch plane", feature=post, up_to=AHEAD, offset_mm=40)
+refused("edit_extrude", "doesn't end at a depth", feature=post, depth_mm=40)  # would skip the offset check
 refused("edit_extrude", "up_to replaces", feature=post, up_to=AHEAD, end_condition="blind")
 edited((-26, 0), "reversed", up_to=BEHIND, offset_mm=4)  # the other side by itself
 refused("edit_extrude", "unchanged", feature=post, up_to=AHEAD, offset_mm=4, reverse_direction=True)
@@ -167,8 +168,28 @@ for args in ({}, dict(offset_mm=2)):
     r = mcp.call("extrude_sketch", up_to=side, merge=False, sketch_name=PROFILE, **args)
     [b] = [b for b in bodies() if x_range(b)[0] == 0]
     print("    ", r.text, b["volume_mm3"], "up to the face:", under)
+    assert ("wasn't checked" in r.text) == bool(args), r.text
     if not args:
         assert close(b["volume_mm3"], under), b
     else:  # a cylinder of radius 12
         assert close(b["volume_mm3"], 10 * (300 - (5 * math.sqrt(119) + 144 * math.asin(5 / 12)))), b
     undo_feature(r)
+
+# Before a plane 60 mm ahead, tilted 20 degrees: made, with a warning.
+ahead = name_of(mcp.call("create_reference_geometry", geometry="plane", references=[{"entity": "front", "offset_mm": 60}]))
+ahead = {f["name"]: f["id"] for f in mcp.call("inspect_model", what="features").json["features"]}[ahead]
+r = mcp.call("sketch", shape="line", on=ahead, points=[[-20, 0], [20, 0]])
+line = re.search(r"line:\d+", r.text).group(0)
+tilted = name_of(mcp.call("create_reference_geometry", geometry="plane",
+                          references=[{"entity": ahead, "angle_deg": 20}, line]))
+for args in ({}, dict(offset_mm=2)):
+    r = mcp.call("extrude_sketch", up_to=tilted, merge=False, sketch_name=PROFILE, **args)
+    print("    ", r.text)
+    [b] = [b for b in bodies() if x_range(b)[0] == 0]
+    # The offset is square to the plane, so it's longer along the extrude.
+    length = 60 - args.get("offset_mm", 0) / math.cos(math.radians(20))
+    assert close(b["volume_mm3"], 100 * length), (b, length)
+    assert ("wasn't checked" in r.text) == bool(args), r.text
+    undo_feature(r)
+
+print("upto: all checks passed")

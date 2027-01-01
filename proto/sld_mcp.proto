@@ -1369,6 +1369,10 @@ message ExtrudeSketchResponse {
   // reverse_direction would have: a cut (against the sketch normal) with the
   // material on the normal side, or an up_to on the other side of the sketch.
   bool direction_flipped = 4;
+  // An up_to offset before a tilted or curved surface: nobody checked that it
+  // fits between the sketch and the surface. If it doesn't, SolidWorks ends
+  // beyond the surface without an error.
+  bool offset_unchecked = 5;
 }
 
 message RevolveSketchRequest {
@@ -4824,6 +4828,8 @@ message EditExtrudeResponse {
   ExtrudeDefinition after = 2;
   // Other features whose rebuild error is new or different since the edit.
   repeated FeatureProblem new_errors = 3;
+  // As ExtrudeSketchResponse.offset_unchecked.
+  bool offset_unchecked = 4;
 }
 
 message EditMateRequest {

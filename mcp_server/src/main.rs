@@ -983,9 +983,10 @@ impl SolidWorksTools {
         };
         let separate = bodies::separate_text(params.merge);
         Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-            "created {} by {verb} {} {how}{separate}.{flipped}{}",
+            "created {} by {verb} {} {how}{separate}.{flipped}{}{}",
             result.feature_name,
             result.sketch_name,
+            edit::offset_note(result.offset_unchecked),
             sketch_status_note(&result.sketch_name, result.sketch_status())
         ))]))
     }

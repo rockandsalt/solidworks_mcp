@@ -7,6 +7,7 @@
 #include "ExtrudeHelpers.h"
 #include "FeatureTreeHelpers.h"
 #include "SketchHelpers.h"
+#include <tuple>
 
 using namespace sld_mcp::service;
 
@@ -90,6 +91,14 @@ namespace
 			endCondition == swEndCondOffsetFromSurface;
 	}
 
+	// End conditions whose depth can be set by itself. Not the offset from a
+	// surface: SolidWorks takes one that doesn't fit and ends beyond the
+	// surface, so it's only set with up_to, which checks it.
+	bool EndsAtDepth(int endCondition)
+	{
+		return UsesDepth(endCondition) && endCondition != swEndCondOffsetFromSurface;
+	}
+
 	// Direction 1's end conditions that leave no room for a direction 2.
 	bool IsTwoSided(int endCondition)
 	{
@@ -151,6 +160,19 @@ namespace
 	}
 
 	bool Differs(double a, double b) { return std::abs(a - b) > 1e-12; }
+
+	bool Differs(const ExtrudeSide& a, const ExtrudeSide& b)
+	{
+		return Differs(a.depth, b.depth) || Differs(a.draftAngle, b.draftAngle) ||
+			std::tie(a.endCondition, a.draft, a.draftOutward, a.offsetBeyond, a.referenceId) !=
+			std::tie(b.endCondition, b.draft, b.draftOutward, b.offsetBeyond, b.referenceId);
+	}
+
+	bool Differs(const ExtrudeSettings& a, const ExtrudeSettings& b)
+	{
+		return std::tie(a.cut, a.thin, a.reverse, a.both, a.flipSide) != std::tie(b.cut, b.thin, b.reverse, b.both, b.flipSide) ||
+			Differs(a.side[0], b.side[0]) || (a.both && Differs(a.side[1], b.side[1]));
+	}
 
 	// Writes what differs between `target` and `current` (both read from
 	// this feature) into `data`, in the order the Extrude PropertyManager
@@ -247,6 +269,18 @@ namespace
 			return ComError("IFeature::ModifyDefinition", hr);
 		modified = ok != VARIANT_FALSE;
 		return grpc::Status::OK;
+	}
+
+	// Whether the feature still has `settings` (as ApplyExtrude's `previous`).
+	bool HasSettings(IModelDoc2* doc, IModelDocExtension* ext, IFeature* feature, const ExtrudeSettings& settings)
+	{
+		ATL::CComQIPtr<IExtrudeFeatureData2> data;
+		VARIANT_BOOL access = VARIANT_FALSE;
+		if (!ExtrudeDataOf(feature, data).ok() || FAILED(data->AccessSelections(doc, nullptr, &access)))
+			return false;
+		const bool same = !Differs(ReadExtrude(data, ext), settings);
+		data->ReleaseSelectionAccess();
+		return same;
 	}
 
 	void DescribeExtrudeSide(const ExtrudeSide& side, sld_mcp::v1::ExtrudeDirection* out)
@@ -568,6 +602,7 @@ grpc::Status SolidWorksService::EditExtrude(grpc::ServerContext* context,
 		ExtrudeSide& side2 = target.side[1];
 		if (setEnd && endCondition != side1.endCondition)
 			side1.endCondition = endCondition;
+		bool offsetUnchecked = false;
 		if (request->has_up_to())
 		{
 			// The offset is only checked against the sketch plane if it starts there.
@@ -585,6 +620,7 @@ grpc::Status SolidWorksService::EditExtrude(grpc::ServerContext* context,
 			side1.depth = end.offset;
 			side1.offsetBeyond = end.beyond;
 			side1.referenceId = PersistIdOf(ext, end.Object());
+			offsetUnchecked = end.offsetUnchecked;
 			if (side1.referenceId.empty())
 				return grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks gave no reference to what it should go up to");
 		}
@@ -629,11 +665,11 @@ grpc::Status SolidWorksService::EditExtrude(grpc::ServerContext* context,
 			side2.endCondition = endCondition2;
 		if (request->has_depth2())
 			side2.depth = request->depth2();
-		if (request->has_depth() && !UsesDepth(side1.endCondition))
+		if (request->has_depth() && !EndsAtDepth(side1.endCondition))
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 				"\"" + name + "\" doesn't end at a depth (" + EndConditionName(side1.endCondition) +
-				") -- give end_condition blind or mid plane with the depth");
-		if (request->has_depth2() && target.both && !UsesDepth(side2.endCondition))
+				") -- give end_condition blind or mid plane with the depth, or up_to with an offset");
+		if (request->has_depth2() && target.both && !EndsAtDepth(side2.endCondition))
 			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
 				"the second direction doesn't end at a depth (" + EndConditionName(side2.endCondition) +
 				") -- give end_condition2 blind with depth2");
@@ -673,11 +709,7 @@ grpc::Status SolidWorksService::EditExtrude(grpc::ServerContext* context,
 		if (!modified)
 		{
 			// SolidWorks normally keeps the old definition; make sure.
-			sld_mcp::v1::ExtrudeDefinition now;
-			ExtrudeSettings settings;
-			if (DescribeExtrudeNow(feature, &now, &settings).ok() &&
-				(settings.side[0].endCondition != before.side[0].endCondition || settings.reverse != before.reverse ||
-					settings.both != before.both || Differs(settings.side[0].depth, before.side[0].depth)))
+			if (!HasSettings(doc, ext, feature, previous))
 				restore();
 			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
 				"SolidWorks rejected that change to \"" + name + "\", so it's unchanged -- e.g. a cut that "
@@ -703,6 +735,7 @@ grpc::Status SolidWorksService::EditExtrude(grpc::ServerContext* context,
 
 		if (grpc::Status status = DescribeExtrudeNow(feature, response->mutable_after()); !status.ok())
 			return status;
+		response->set_offset_unchecked(offsetUnchecked);
 		AddNewErrors(errorsBefore, FeatureErrors(FeatureTree(doc)), response->mutable_new_errors());
 		DropProblem(response->mutable_new_errors(), name);  // its own state is in `after`
 		doc->GraphicsRedraw2();

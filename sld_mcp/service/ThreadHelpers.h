@@ -23,6 +23,32 @@ namespace sld_mcp::service
 		return wider == internal;
 	}
 
+	// A point of a face: how far past the cylinder's end, and from its axis.
+	struct PointPast
+	{
+		double past = 0.0;
+		double distance = 0.0;
+	};
+
+	// Whether a face, by its points, is in the way of a thread that runs out past
+	// an end by up to a pitch: it crosses the cylinder's surface there, as the
+	// shoulder behind a relief groove narrower than that does. A wall around the
+	// cylinder doesn't.
+	// shortcut: only the face's mesh points are looked at; intersect with the
+	// run-out's volume if a large sloped face gets missed.
+	inline bool BlocksRunOut(double radius, double pitch, const std::vector<PointPast>& face)
+	{
+		constexpr double tolerance = 1e-6; // meters
+		bool inside = false;
+		bool outside = false;
+		for (const PointPast& p : face)
+		{
+			inside = inside || p.distance <= radius + tolerance;
+			outside = outside || (p.distance > radius + tolerance && p.past > tolerance && p.past < pitch - tolerance);
+		}
+		return inside && outside;
+	}
+
 	// The groove is up to a pitch wide, so it stops that much before a shoulder
 	// or a hole's bottom. Not positive: no room for a thread.
 	inline double MaxThreadLength(double cylinderLength, bool endFree, double pitch)

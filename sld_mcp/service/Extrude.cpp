@@ -53,6 +53,101 @@ namespace
 		selection.marks.push_back(kExtrudeEndMark);
 		return selection.Select(doc, ext);
 	}
+
+	// What FeatureExtrusion3 / FeatureCut4 get, besides the direction.
+	struct ExtrudeArgs
+	{
+		bool cut = false;
+		bool separateBody = false;
+		long endCondition = swEndCondBlind;
+		double depth = 0.0;
+		bool offsetBeyond = false;
+		const ExtrudeTarget* target = nullptr;  // what it goes up to, if anything
+	};
+
+	// Extrudes `sketch`. OK with `made` null if SolidWorks makes no feature.
+	grpc::Status CreateExtrude(IModelDoc2* doc, IFeatureManager* featureManager, IFeature* sketch,
+		const ExtrudeArgs& args, VARIANT_BOOL reverse, ATL::CComPtr<IFeature>& made)
+	{
+		// Both extrude whatever profile is selected.
+		HRESULT hr = doc->ClearSelection2(VARIANT_TRUE);
+		if (FAILED(hr))
+			return ComError("IModelDoc2::ClearSelection2", hr);
+		if (args.target)
+		{
+			ATL::CComPtr<IModelDocExtension> ext;
+			if (grpc::Status status = GetExtension(doc, ext); !status.ok())
+				return status;
+			if (grpc::Status status = SelectExtrudeEnd(doc, ext, *args.target); !status.ok())
+				return status;
+		}
+		VARIANT_BOOL selected = VARIANT_FALSE;
+		hr = sketch->Select2(VARIANT_TRUE, 0, &selected);
+		if (FAILED(hr))
+			return ComError("IFeature::Select2", hr);
+		if (!selected)
+			return grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks wouldn't select the sketch");
+		if (args.cut)
+			hr = featureManager->FeatureCut4(
+				VARIANT_TRUE,       // Sd: one direction only
+				VARIANT_FALSE,      // Flip: keep the material outside the profile
+				reverse,            // Dir: reverse direction 1
+				args.endCondition,  // T1
+				swEndCondBlind,     // T2 (unused, single direction)
+				args.depth,         // D1
+				0.0,                // D2
+				VARIANT_FALSE,      // Dchk1: no draft
+				VARIANT_FALSE,      // Dchk2
+				VARIANT_FALSE,      // Ddir1
+				VARIANT_FALSE,      // Ddir2
+				0.0,                // Dang1
+				0.0,                // Dang2
+				args.offsetBeyond ? VARIANT_TRUE : VARIANT_FALSE, // OffsetReverse1: past the surface
+				VARIANT_FALSE,      // OffsetReverse2
+				VARIANT_FALSE,      // TranslateSurface1
+				VARIANT_FALSE,      // TranslateSurface2
+				VARIANT_FALSE,      // NormalCut (sheet metal only)
+				VARIANT_TRUE,       // UseFeatScope
+				VARIANT_TRUE,       // UseAutoSelect: all bodies in scope
+				VARIANT_FALSE,      // AssemblyFeatureScope (assemblies only)
+				VARIANT_FALSE,      // AutoSelectComponents
+				VARIANT_FALSE,      // PropagateFeatureToParts
+				swStartSketchPlane, // T0: start at the sketch plane
+				0.0,                // StartOffset
+				VARIANT_FALSE,      // FlipStartOffset
+				VARIANT_FALSE,      // OptimizeGeometry
+				&made);
+		else
+			hr = featureManager->FeatureExtrusion3(
+				VARIANT_TRUE,       // Sd: one direction only
+				VARIANT_FALSE,      // Flip: side to cut (cuts only)
+				reverse,            // Dir: reverse direction 1
+				args.endCondition,  // T1
+				swEndCondBlind,     // T2 (unused, single direction)
+				args.depth,         // D1
+				0.0,                // D2
+				VARIANT_FALSE,      // Dchk1: no draft
+				VARIANT_FALSE,      // Dchk2
+				VARIANT_FALSE,      // Ddir1
+				VARIANT_FALSE,      // Ddir2
+				0.0,                // Dang1
+				0.0,                // Dang2
+				args.offsetBeyond ? VARIANT_TRUE : VARIANT_FALSE, // OffsetReverse1: past the surface
+				VARIANT_FALSE,      // OffsetReverse2
+				VARIANT_FALSE,      // TranslateSurface1
+				VARIANT_FALSE,      // TranslateSurface2
+				args.separateBody ? VARIANT_FALSE : VARIANT_TRUE, // Merge with existing bodies
+				VARIANT_TRUE,       // UseFeatScope
+				VARIANT_TRUE,       // UseAutoSelect: all bodies in scope
+				swStartSketchPlane, // T0: start at the sketch plane
+				0.0,                // StartOffset
+				VARIANT_FALSE,      // FlipStartOffset
+				&made);
+		doc->ClearSelection2(VARIANT_TRUE);
+		if (FAILED(hr))
+			return ComError(args.cut ? "IFeatureManager::FeatureCut4" : "IFeatureManager::FeatureExtrusion3", hr);
+		return grpc::Status::OK;
+	}
 }
 
 grpc::Status sld_mcp::service::ResolveExtrudeEnd(ISldWorks* swApp, IModelDoc2* doc, IModelDocExtension* ext,
@@ -86,19 +181,24 @@ grpc::Status sld_mcp::service::ResolveExtrudeEnd(ISldWorks* swApp, IModelDoc2* d
 	out.offset = std::abs(end.offset());
 	out.beyond = end.offset() < 0.0;
 
+	if (end.offset() <= 0.0)
+		return grpc::Status::OK;
+	std::optional<bool> reaches;
 	SketchSpace space;
 	sld_mcp::v1::SketchFrame frame;
 	Eigen::Vector3d point;
 	Eigen::Vector3d normal;
-	if (sketch && end.offset() > 0.0 && PlaneOf(ext, out.pick.obj, point, normal) && space.Init(swApp).ok())
+	if (sketch && PlaneOf(ext, out.pick.obj, point, normal) && space.Init(swApp).ok())
 	{
 		space.Attach(sketch);
-		if (space.Frame(frame) &&
-			OffsetReachesSketch(ToVector(frame.origin()), ToVector(frame.normal()), point, normal, end.offset()))
-			return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
-				"the offset reaches back to the sketch plane or behind it, so nothing is left before " +
-				out.pick.what + " -- give a smaller one, or a negative one to end beyond it");
+		if (space.Frame(frame))
+			reaches = OffsetReachesSketch(ToVector(frame.origin()), ToVector(frame.normal()), point, normal, end.offset());
 	}
+	if (reaches.value_or(false))
+		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+			"the offset reaches back to the sketch plane or behind it, so nothing is left before " +
+			out.pick.what + " -- give a smaller one, or a negative one to end beyond it");
+	out.offsetUnchecked = !reaches.has_value();
 	return grpc::Status::OK;
 }
 
@@ -116,7 +216,7 @@ grpc::Status SolidWorksService::ExtrudeSketch(grpc::ServerContext* context,
 	const bool upTo = request->has_up_to();
 	if (upTo && (throughAll || request->mid_plane()))
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "up_to doesn't go with through_all or mid_plane");
-	double depth = throughAll || upTo ? 0.0 : request->depth();
+	const double depth = throughAll || upTo ? 0.0 : request->depth();
 	if (!throughAll && !upTo && (!std::isfinite(depth) || depth <= 0.0))
 		return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "depth must be positive");
 
@@ -162,97 +262,29 @@ grpc::Status SolidWorksService::ExtrudeSketch(grpc::ServerContext* context,
 		// overrides both.
 		const bool midPlane = !throughAll && request->mid_plane();
 		const VARIANT_BOOL reverse = (!midPlane && request->reverse_direction()) ? VARIANT_TRUE : VARIANT_FALSE;
-		long endCondition = throughAll ? swEndCondThroughAll : midPlane ? swEndCondMidPlane : swEndCondBlind;
-		VARIANT_BOOL offsetBeyond = VARIANT_FALSE;
-		ATL::CComPtr<IModelDocExtension> ext;
+		ExtrudeArgs args;
+		args.cut = cut;
+		args.separateBody = request->separate_body();
+		args.endCondition = throughAll ? swEndCondThroughAll : midPlane ? swEndCondMidPlane : swEndCondBlind;
+		args.depth = depth;
 		ExtrudeTarget target;
 		if (upTo)
 		{
+			ATL::CComPtr<IModelDocExtension> ext;
 			if (grpc::Status status = GetExtension(doc, ext); !status.ok())
 				return status;
 			if (grpc::Status status = ResolveExtrudeEnd(swApp, doc, ext, request->up_to(), sketchData, target);
 				!status.ok())
 				return status;
-			endCondition = target.endCondition;
-			depth = target.offset;
-			offsetBeyond = target.beyond ? VARIANT_TRUE : VARIANT_FALSE;
+			args.endCondition = target.endCondition;
+			args.depth = target.offset;
+			args.offsetBeyond = target.beyond;
+			args.target = &target;
 		}
 
-		// FeatureExtrusion3 / FeatureCut4 extrude whatever profile is selected.
 		ATL::CComPtr<IFeature> extrusion;
-		bool notSelected = false;
-		grpc::Status endSelected;
-		auto create = [&](VARIANT_BOOL dir) -> HRESULT {
-			HRESULT selectHr = doc->ClearSelection2(VARIANT_TRUE);
-			if (FAILED(selectHr))
-				return selectHr;
-			if (upTo && !(endSelected = SelectExtrudeEnd(doc, ext, target)).ok())
-				return S_OK;
-			VARIANT_BOOL selected = VARIANT_FALSE;
-			selectHr = sketch->Select2(VARIANT_TRUE, 0, &selected);
-			if (FAILED(selectHr))
-				return selectHr;
-			notSelected = !selected;
-			if (notSelected)
-				return S_OK;
-			extrusion.Release();
-			if (cut)
-				return featureManager->FeatureCut4(
-					VARIANT_TRUE,       // Sd: one direction only
-					VARIANT_FALSE,      // Flip: keep the material outside the profile
-					dir,                // Dir: reverse direction 1
-					endCondition,       // T1
-					swEndCondBlind,     // T2 (unused, single direction)
-					depth,              // D1
-					0.0,                // D2
-					VARIANT_FALSE,      // Dchk1: no draft
-					VARIANT_FALSE,      // Dchk2
-					VARIANT_FALSE,      // Ddir1
-					VARIANT_FALSE,      // Ddir2
-					0.0,                // Dang1
-					0.0,                // Dang2
-					offsetBeyond,       // OffsetReverse1: past the surface
-					VARIANT_FALSE,      // OffsetReverse2
-					VARIANT_FALSE,      // TranslateSurface1
-					VARIANT_FALSE,      // TranslateSurface2
-					VARIANT_FALSE,      // NormalCut (sheet metal only)
-					VARIANT_TRUE,       // UseFeatScope
-					VARIANT_TRUE,       // UseAutoSelect: all bodies in scope
-					VARIANT_FALSE,      // AssemblyFeatureScope (assemblies only)
-					VARIANT_FALSE,      // AutoSelectComponents
-					VARIANT_FALSE,      // PropagateFeatureToParts
-					swStartSketchPlane, // T0: start at the sketch plane
-					0.0,                // StartOffset
-					VARIANT_FALSE,      // FlipStartOffset
-					VARIANT_FALSE,      // OptimizeGeometry
-					&extrusion);
-			return featureManager->FeatureExtrusion3(
-				VARIANT_TRUE,       // Sd: one direction only
-				VARIANT_FALSE,      // Flip: side to cut (cuts only)
-				dir,                // Dir: reverse direction 1
-				endCondition,       // T1
-				swEndCondBlind,     // T2 (unused, single direction)
-				depth,              // D1
-				0.0,                // D2
-				VARIANT_FALSE,      // Dchk1: no draft
-				VARIANT_FALSE,      // Dchk2
-				VARIANT_FALSE,      // Ddir1
-				VARIANT_FALSE,      // Ddir2
-				0.0,                // Dang1
-				0.0,                // Dang2
-				offsetBeyond,       // OffsetReverse1: past the surface
-				VARIANT_FALSE,      // OffsetReverse2
-				VARIANT_FALSE,      // TranslateSurface1
-				VARIANT_FALSE,      // TranslateSurface2
-				request->separate_body() ? VARIANT_FALSE : VARIANT_TRUE, // Merge with existing bodies
-				VARIANT_TRUE,       // UseFeatScope
-				VARIANT_TRUE,       // UseAutoSelect: all bodies in scope
-				swStartSketchPlane, // T0: start at the sketch plane
-				0.0,                // StartOffset
-				VARIANT_FALSE,      // FlipStartOffset
-				&extrusion);
-		};
-		hr = create(reverse);
+		if (grpc::Status status = CreateExtrude(doc, featureManager, sketch, args, reverse, extrusion); !status.ok())
+			return status;
 		// A cut goes against the sketch normal by default: into the material for
 		// a sketch on a face, but into nothing for a sketch on a plane with the
 		// material on its normal side. Unless a direction was asked for, try the
@@ -260,18 +292,12 @@ grpc::Status SolidWorksService::ExtrudeSketch(grpc::ServerContext* context,
 		// anything up to a body or an offset on the other side of the sketch; up
 		// to a surface, SolidWorks finds the side itself.
 		bool flipped = false;
-		if (SUCCEEDED(hr) && endSelected.ok() && !notSelected && !extrusion && (cut || upTo) && !midPlane && !reverse)
+		if (!extrusion && (cut || upTo) && !midPlane && !reverse)
 		{
-			hr = create(VARIANT_TRUE);
-			flipped = SUCCEEDED(hr) && extrusion;
+			if (grpc::Status status = CreateExtrude(doc, featureManager, sketch, args, VARIANT_TRUE, extrusion); !status.ok())
+				return status;
+			flipped = extrusion != nullptr;
 		}
-		doc->ClearSelection2(VARIANT_TRUE);
-		if (FAILED(hr))
-			return ComError(cut ? "IFeatureManager::FeatureCut4" : "IFeatureManager::FeatureExtrusion3", hr);
-		if (!endSelected.ok())
-			return endSelected;
-		if (notSelected)
-			return grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks wouldn't select the sketch");
 		const std::string endHint = upTo ? ", and what it goes up to must lie off the sketch plane and across the "
 			"whole profile, seen along the sketch normal" : "";
 		if (!extrusion)
@@ -300,6 +326,7 @@ grpc::Status SolidWorksService::ExtrudeSketch(grpc::ServerContext* context,
 		response->set_feature_name(ToUtf8(featureName));
 		response->set_sketch_name(ToUtf8(sketchName));
 		response->set_direction_flipped(flipped);
+		response->set_offset_unchecked(target.offsetUnchecked);
 		return grpc::Status::OK;
 	});
 }
