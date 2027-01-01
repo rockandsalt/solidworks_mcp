@@ -52,6 +52,7 @@ mod shell;
 mod sketch;
 mod sketch_edit;
 mod sketch_tools;
+mod stl;
 mod sweep;
 mod table;
 mod thread;
@@ -322,7 +323,8 @@ impl SolidWorksTools {
         description = "Open a part, assembly or drawing by absolute path and make it active, with \
                        no dialogs (an open one is just made active). A STEP, IGES or Parasolid \
                        file is imported into a new unsaved part or assembly: bodies without \
-                       history, which recognize_features reads. Reports problems such as missing \
+                       history, which recognize_features reads. An STL is imported as a \
+                       faceted solid, e.g. to check an export. Reports problems such as missing \
                        components. Ids from another document don't apply."
     )]
     async fn open_document(
@@ -335,7 +337,18 @@ impl SolidWorksTools {
             .open_document(request.clone())
             .await
             .map_err(|status| self.addin_error(status))?;
-        let text = files::open_reply_text(&request, &reply)?;
+        let mut text = files::open_reply_text(&request, &reply)?;
+        if request.stl_unit.is_some() {
+            let model = self
+                .addin
+                .inspect_model(proto::InspectModelRequest {
+                    include_bodies: true,
+                    ..Default::default()
+                })
+                .await
+                .map_err(|status| self.addin_error(status))?;
+            text += files::stl_bodies_text(&model.bodies);
+        }
         Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
     }
 

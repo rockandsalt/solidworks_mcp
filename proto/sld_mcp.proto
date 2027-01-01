@@ -1011,7 +1011,7 @@ message SaveDocumentResponse {
 
 message OpenDocumentRequest {
   // Absolute path of a .SLDPRT, .SLDASM or .SLDDRW file, or with `import`
-  // a STEP, IGES or Parasolid file.
+  // a STEP, IGES, Parasolid or STL file.
   string path = 1;
   // From the extension; unset with `import`.
   DocumentType type = 2;
@@ -1020,6 +1020,9 @@ message OpenDocumentRequest {
   // part or assembly, its geometry plain imported bodies (3D Interconnect
   // is turned off for the call). `read_only` doesn't apply.
   bool import = 4;
+  // Set for an STL: the unit its coordinates are in (swLengthUnit_e). It's
+  // imported as a solid body, whatever the user's option.
+  optional int32 stl_unit = 5;
 }
 
 message OpenDocumentResponse {

@@ -97,8 +97,11 @@ impl StlUnits {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct OpenDocumentParams {
     /// The file to open, as an absolute path: a .SLDPRT, .SLDASM or .SLDDRW file, or a STEP
-    /// (.STEP/.STP), IGES (.IGS/.IGES) or Parasolid (.X_T/.X_B) file to import.
+    /// (.STEP/.STP), IGES (.IGS/.IGES), Parasolid (.X_T/.X_B) or STL file to import.
     pub path: String,
+    /// STL only: the unit its coordinates are in, which the file doesn't say. Default: mm.
+    #[serde(default)]
+    pub stl_units: Option<StlUnits>,
     /// Open it read-only. (Ignored when it's already open; not for imports.)
     #[serde(default)]
     pub read_only: bool,
@@ -285,7 +288,7 @@ const FORMATS: &[Format] = &[
         extensions: &["stl"],
         name: "STL",
         native: false,
-        import: false,
+        import: true,
         types: MODELS,
     },
     Format {
@@ -521,8 +524,12 @@ fn stl_export(
     Ok(Some(stl))
 }
 
+/// Largest STL open_document imports: about 35 s of the 60 s a request has
+/// (78,000 triangles took 26 s, and the time grows evenly).
+const MAX_STL_TRIANGLES: usize = 100_000;
+
 /// The OpenDocument request for `params`: the type comes from the extension,
-/// and a STEP / IGES / Parasolid file is imported.
+/// and a STEP / IGES / Parasolid / STL file is imported.
 pub fn open_request(params: &OpenDocumentParams) -> Result<proto::OpenDocumentRequest, McpError> {
     let path = checked_path(&params.path)?;
     let format = format_of(path)
@@ -548,8 +555,21 @@ pub fn open_request(params: &OpenDocumentParams) -> Result<proto::OpenDocumentRe
             format.name
         )));
     }
+    let stl = format.name == "STL";
+    if params.stl_units.is_some() && !stl {
+        return Err(invalid(format!(
+            "stl_units is for an STL file, not {}",
+            format.name
+        )));
+    }
     if !Path::new(path).is_file() {
         return Err(invalid(format!("there's no file {path}")));
+    }
+    if stl {
+        let data =
+            std::fs::read(path).map_err(|e| invalid(format!("couldn't read {path}: {e}")))?;
+        crate::stl::check(&data, MAX_STL_TRIANGLES)
+            .map_err(|why| invalid(format!("can't import {path}: {why}")))?;
     }
     Ok(proto::OpenDocumentRequest {
         path: path.to_string(),
@@ -560,6 +580,7 @@ pub fn open_request(params: &OpenDocumentParams) -> Result<proto::OpenDocumentRe
         },
         read_only: params.read_only,
         import: format.import,
+        stl_unit: stl.then(|| params.stl_units.unwrap_or(StlUnits::Mm).sw()),
     })
 }
 
@@ -869,7 +890,16 @@ pub fn open_reply_text(
             None,
         ));
     };
-    let mut text = if request.import {
+    let mut text = if request.stl_unit.is_some() {
+        format!(
+            "imported {} as {}; it's now the active document. Each triangle is a flat face, with \
+             no feature history. To check an export, compare the size and volume inspect_model \
+             what=bodies gives with the original's: a wrong stl_units scales them. The position can differ, since SolidWorks may move an \
+             STL it exports to positive coordinates.",
+            file_name(&request.path),
+            describe(doc),
+        )
+    } else if request.import {
         let mut text = format!(
             "imported {} as {}; it's now the active document. Its geometry is imported bodies \
              (feature type BaseBody, e.g. Imported1) with no feature history: \
@@ -910,6 +940,16 @@ pub fn open_reply_text(
         text += &format!("\nSolidWorks reported: {}", notes.join("; "));
     }
     Ok(text)
+}
+
+/// What the bodies an STL was imported as say about its mesh.
+pub fn stl_bodies_text(bodies: &[proto::BodyInfo]) -> &'static str {
+    if !bodies.is_empty() && bodies.iter().all(|b| b.solid) {
+        "\nThe mesh is closed: it came in as solid."
+    } else {
+        "\nWARNING: the mesh isn't closed (it has holes or gaps): SolidWorks couldn't make a solid of \
+         it, so its volume means nothing."
+    }
 }
 
 /// A template or sheet format: an absolute path to an existing file with
@@ -1369,11 +1409,12 @@ mod tests {
             open_request(&OpenDocumentParams {
                 path: p.into(),
                 read_only,
+                stl_units: None,
             })
         };
-        let err = open("C:\\x\\block.stl", false).unwrap_err();
+        let err = open("C:\\x\\block.3mf", false).unwrap_err();
         assert!(
-            err.message.contains(".X_B") && !err.message.contains(".STL"),
+            err.message.contains(".X_B") && !err.message.contains(".3MF"),
             "{}",
             err.message
         );
@@ -1392,7 +1433,26 @@ mod tests {
             request.import && request.r#type == DocumentType::Unspecified as i32,
             "{request:?}"
         );
+        assert_eq!(request.stl_unit, None);
         assert!(open(path, true).unwrap_err().message.contains("read_only"));
+        let with_units = |path: &str| {
+            open_request(&OpenDocumentParams {
+                path: path.into(),
+                read_only: false,
+                stl_units: Some(StlUnits::In),
+            })
+        };
+        assert!(with_units(path).unwrap_err().message.contains("stl_units"));
+        let stl = file.with_extension("stl");
+        std::fs::write(&stl, crate::stl::tests::binary(4)).unwrap();
+        let stl_path = stl.to_str().unwrap();
+        let request = open(stl_path, false).unwrap();
+        assert_eq!((request.import, request.stl_unit), (true, Some(0)));
+        assert_eq!(with_units(stl_path).unwrap().stl_unit, Some(3));
+        std::fs::write(&stl, b"solid\nfacet normal 0 0").unwrap();
+        let err = open(stl_path, false).unwrap_err();
+        assert!(err.message.contains("isn't a whole STL"), "{}", err.message);
+        std::fs::remove_file(stl).unwrap();
         std::fs::remove_file(file).unwrap();
     }
 
@@ -1422,6 +1482,18 @@ mod tests {
             text.contains("recognize_features") && text.contains(".SLDPRT path"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn stl_bodies_tell_if_the_mesh_is_closed() {
+        let body = |solid| proto::BodyInfo {
+            solid,
+            ..Default::default()
+        };
+        assert!(stl_bodies_text(&[body(true), body(true)]).contains("is closed"));
+        for bodies in [vec![], vec![body(true), body(false)]] {
+            assert!(stl_bodies_text(&bodies).contains("isn't closed"));
+        }
     }
 
     #[test]

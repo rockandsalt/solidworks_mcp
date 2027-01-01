@@ -752,7 +752,9 @@ grpc::Status SolidWorksService::OpenDocument(grpc::ServerContext* context,
 				open->GetTitle(&title);
 				open->GetPathName(&openPath);
 				const std::wstring name = title.Length() > 0 ? title.m_str : L"";
-				if (_wcsicmp(std::filesystem::path(name).stem().c_str(), file.stem().c_str()) == 0)
+				// An imported STL's title has no extension, and can have a dot ("v1.2").
+				if (_wcsicmp(std::filesystem::path(name).stem().c_str(), file.stem().c_str()) == 0 ||
+					_wcsicmp(name.c_str(), file.stem().c_str()) == 0)
 					return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "a document called " + ToUtf8(title) +
 						" is open (" + (openPath.Length() > 0 ? ToUtf8(openPath) : std::string("never saved")) +
 						"), and the import would be called that too -- close it first, or import a copy of the file "
@@ -770,6 +772,20 @@ grpc::Status SolidWorksService::OpenDocument(grpc::ServerContext* context,
 				const WorkingDirectory folder(swApp, file.parent_path());
 				PreferenceToggles prefs(swApp);
 				prefs.Set(swMultiCAD_Enable3DInterconnect, false);
+				if (request->has_stl_unit())
+				{
+					prefs.SetInteger(swImportStlVrmlModelType, swImportStlVrmlModelType_Solid);
+					prefs.SetInteger(swImportStlVrmlUnits, request->stl_unit());
+					prefs.Set(swVrmlStlImportAsPSMesh, false);
+					prefs.Set(swVrmlStlImportSegmented, false);
+					long modelType = -1;
+					long unit = -1;
+					swApp->GetUserPreferenceIntegerValue(swImportStlVrmlModelType, &modelType);
+					swApp->GetUserPreferenceIntegerValue(swImportStlVrmlUnits, &unit);
+					if (modelType != swImportStlVrmlModelType_Solid || unit != request->stl_unit())
+						return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
+							"SolidWorks didn't take the options to import an STL as a solid in that unit");
+				}
 				hr = swApp->LoadFile4(path, ATL::CComBSTR(L"r"), nullptr, &errors, &doc);
 			}
 			if (FAILED(hr))
