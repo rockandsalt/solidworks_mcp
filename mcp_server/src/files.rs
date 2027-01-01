@@ -58,10 +58,6 @@ pub struct SaveDocumentParams {
     /// slicers assume mm. Default: SolidWorks' own STL export option.
     #[serde(default)]
     pub stl_units: Option<StlUnits>,
-    /// STL of an assembly: true = all its components in the one file at path. Default:
-    /// SolidWorks' own STL export option, which may write a file per component.
-    #[serde(default)]
-    pub stl_one_file: bool,
     /// Which open document: its title, file name or full path (e.g. the part a drawing view
     /// needs, saved without leaving the drawing). Default: the active document.
     #[serde(default)]
@@ -474,26 +470,24 @@ fn has_stl_options(params: &SaveDocumentParams) -> bool {
         || params.stl_deviation_mm.is_some()
         || params.stl_angle_deg.is_some()
         || params.stl_units.is_some()
-        || params.stl_one_file
 }
 
-/// The STL options, if any are given; stl_* for any other format is an error.
+/// The STL options, for a .stl path; stl_* for any other format is an error.
 fn stl_export(
     params: &SaveDocumentParams,
     format: &Format,
 ) -> Result<Option<proto::StlExport>, McpError> {
-    if !has_stl_options(params) {
-        return Ok(None);
-    }
     if format.name != "STL" {
-        return Err(invalid(format!(
-            "the stl_* options are for an STL export, not {}",
-            format.name
-        )));
+        if has_stl_options(params) {
+            return Err(invalid(format!(
+                "the stl_* options are for an STL export, not {}",
+                format.name
+            )));
+        }
+        return Ok(None);
     }
     let mut stl = proto::StlExport {
         length_unit: params.stl_units.map(StlUnits::sw),
-        one_file: params.stl_one_file,
         ..Default::default()
     };
     match (
@@ -1232,7 +1226,11 @@ mod tests {
             path: Some(path(extension)),
             ..Default::default()
         };
-        assert_eq!(save_request(&params("stl")).unwrap().stl, None);
+        assert_eq!(
+            save_request(&params("stl")).unwrap().stl,
+            Some(proto::StlExport::default())
+        );
+        assert_eq!(save_request(&params("step")).unwrap().stl, None);
 
         let fine = |extension: &str| SaveDocumentParams {
             stl_quality: Some(StlQuality::Fine),
@@ -1248,18 +1246,6 @@ mod tests {
             })
         );
         assert!(save_request(&fine("3mf")).is_err(), "not an STL");
-        let one_file = |extension: &str| SaveDocumentParams {
-            stl_one_file: true,
-            ..params(extension)
-        };
-        assert_eq!(
-            save_request(&one_file("stl")).unwrap().stl,
-            Some(proto::StlExport {
-                one_file: true,
-                ..Default::default()
-            })
-        );
-        assert!(save_request(&one_file("step")).is_err(), "not an STL");
         let in_place = SaveDocumentParams {
             path: None,
             ..fine("stl")

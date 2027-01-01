@@ -10,6 +10,7 @@
 import re
 import struct
 import subprocess
+import time
 import zlib
 from pathlib import Path
 
@@ -31,6 +32,15 @@ def sw_dialogs() -> list[str]:
     p = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                         str(SWCOM.parent / "sw.ps1"), "dialogs"], capture_output=True, text=True, timeout=60)
     return [line.strip() for line in p.stdout.splitlines() if line.strip()]
+
+
+def no_dialog_left(timeout_s: float = 120) -> None:
+    """No dialog open, waiting out the untitled notification that shows for a
+    while early in a SolidWorks session (files.md)."""
+    start = time.monotonic()
+    while dialogs := sw_dialogs():
+        assert time.monotonic() - start < timeout_s, f"dialogs still open: {dialogs}"
+        time.sleep(2)
 
 
 def x_extent():
@@ -176,27 +186,19 @@ try:
     prefs = stl_prefs()
     existing = set(out.iterdir())
     path = out / "files-stl-assembly.stl"
-    mcp.call("save_document", path=str(path), stl_one_file=True, stl_quality="fine", stl_units="mm")
+    mcp.call("save_document", path=str(path), stl_quality="fine", stl_units="mm")
     assert stl_prefs() == prefs, "the user's STL options changed"
-    written = {p.name for p in set(out.iterdir()) - existing if p.suffix.lower() == ".stl"}
+    written = {p.name.lower() for p in set(out.iterdir()) - existing if p.suffix.lower() == ".stl"}
     assert written == {path.name}, written
     count, sides = stl_info(path)
     assert count == 2 * stl["fine"][0] and sides[2] > 100, (count, sides)
 
-    r = mcp.call("save_document", document="files-stl-cylinder", path=str(out / "files-stl-other.stl"),
+    r = mcp.call("save_document", document="files-stl-cylinder.SLDPRT", path=str(out / "files-stl-other.stl"),
                  stl_deviation_mm=0.01, stl_angle_deg=5, expect_error=True)
     assert "active document" in r.text, r.text
-
-    # What the option off does (files.md): only printed.
-    existing = set(out.iterdir())
-    try:
-        text = mcp.call("save_document", path=str(out / "files-stl-each.stl")).text
-    except ToolError as e:
-        text = str(e)
-    print("    per component:", text, sorted(p.name for p in set(out.iterdir()) - existing))
 finally:
     com(f"Com $sw SetUserPreferenceToggle @(72, ${one_file.lower()}) | Out-Null")
-assert not sw_dialogs(), sw_dialogs()
+no_dialog_left()
 
 # ---- Opening ------------------------------------------------------------------
 close_all()

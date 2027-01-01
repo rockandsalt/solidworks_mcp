@@ -44,7 +44,7 @@ namespace
 		}
 		StlMeshRestore(const StlMeshRestore&) = delete;
 		StlMeshRestore& operator=(const StlMeshRestore&) = delete;
-		bool Read() const { return m_read; }
+		[[nodiscard]] bool Read() const { return m_read; }
 
 	private:
 		ATL::CComPtr<ISldWorks> m_app;
@@ -112,14 +112,13 @@ namespace
 				return refused("SolidWorks didn't take the STL unit (swLengthUnit_e " +
 					std::to_string(stl.length_unit()) + ", it reads " + std::to_string(now) + ")");
 		}
-		if (stl.one_file())
-		{
-			prefs.Set(swSTLComponentsIntoOneFile, true);
-			VARIANT_BOOL now = VARIANT_FALSE;
-			swApp->GetUserPreferenceToggle(swSTLComponentsIntoOneFile, &now);
-			if (!now)
-				return refused("SolidWorks didn't take the option to save all components in one STL file");
-		}
+		// Else an assembly becomes a file per component under other names, unchecked
+		// for overwriting, and none at the path.
+		prefs.Set(swSTLComponentsIntoOneFile, true);
+		VARIANT_BOOL oneFile = VARIANT_FALSE;
+		swApp->GetUserPreferenceToggle(swSTLComponentsIntoOneFile, &oneFile);
+		if (!oneFile)
+			return refused("SolidWorks didn't take the option to save all components in one STL file");
 		return grpc::Status::OK;
 	}
 
