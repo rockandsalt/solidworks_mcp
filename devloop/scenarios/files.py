@@ -1,14 +1,17 @@
 # save_document / open_document against real SolidWorks: save in place and
 # Save As, exports, copies, refusing to overwrite, opening (and re-activating)
 # parts, an assembly and a drawing, read-only, and an assembly whose part has
-# gone missing; a multi-sheet drawing's PDF (all / named sheets, color); new
+# gone missing; a multi-sheet drawing's PDF (all / named sheets, color); STL quality and units; 3MF mesh and contents; new
 # drawings from templates, sheet formats, paper sizes and unit systems
 # (docs/notes/files.md). The assembly's components and the
 # drawing's view are made through COM as in drawings.py. Run with:
 #   py devloop/mcp_client.py run devloop/scenarios/files.py
 
 import re
+import struct
 import subprocess
+import time
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -30,6 +33,15 @@ def sw_dialogs() -> list[str]:
     p = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                         str(SWCOM.parent / "sw.ps1"), "dialogs"], capture_output=True, text=True, timeout=60)
     return [line.strip() for line in p.stdout.splitlines() if line.strip()]
+
+
+def no_dialog_left(timeout_s: float = 120) -> None:
+    """No dialog open, waiting out the untitled notification that shows for a
+    while early in a SolidWorks session (files.md)."""
+    start = time.monotonic()
+    while dialogs := sw_dialogs():
+        assert time.monotonic() - start < timeout_s, f"dialogs still open: {dialogs}"
+        time.sleep(2)
 
 
 def x_extent():
@@ -59,6 +71,35 @@ def pdf_pages(path: Path) -> int:
     pages = sum(len(re.findall(rb"/Type\s*/Page(?![a-zA-Z])", t)) for t in texts)
     print(f"    {path.name}: {pages} pages")
     return pages
+
+
+def stl_info(path: Path) -> tuple[int, list[float]]:
+    """Triangle count and sorted bounding box sides of a binary STL."""
+    data = path.read_bytes()
+    count = struct.unpack_from("<I", data, 80)[0]
+    assert len(data) == 84 + 50 * count, (path, len(data), count)
+    points = [struct.unpack_from("<3f", data, 84 + 50 * t + 12 + 12 * v) for t in range(count) for v in range(3)]
+    sides = sorted(max(axis) - min(axis) for axis in zip(*points))
+    print(f"    {path.name}: {count} triangles, {sides}")
+    return count, sides
+
+
+def model_3mf(path: Path) -> str:
+    """The model XML of a 3MF."""
+    with zipfile.ZipFile(path) as z:
+        return z.read("3D/3dmodel.model").decode("utf-8")
+
+
+def threemf_prefs() -> str:
+    """The user's 3MF options: appearances, materials, decals."""
+    return com("(636, 637, 638 | % { Com $sw GetUserPreferenceToggle @([int]$_) }) -join ' '")
+
+
+def stl_prefs() -> str:
+    """The user's STL options: quality, units, deviation, angle, components in one file."""
+    return com("""$i = 78, 211 | % { Com $sw GetUserPreferenceIntegerValue @([int]$_) }
+$d = 2, 3 | % { Com $sw GetUserPreferenceDoubleValue @([int]$_) }
+($i + $d + (Com $sw GetUserPreferenceToggle @(72))) -join ' '""")
 
 
 out = mcp.run_dir.resolve()
@@ -115,6 +156,133 @@ copy = out / "files-block-copy.SLDPRT"
 r = mcp.call("save_document", path=str(copy), copy=True)
 assert "copy" in r.text and copy.is_file(), r.text
 assert str(block) in active(), active()
+
+# ---- STL quality and units ------------------------------------------------------
+mcp.call("create_part")
+mcp.call("sketch", shape="circle", center=[0, 0], diameter_mm=50.8)
+mcp.call("extrude_sketch", depth_mm=25.4)
+prefs = stl_prefs()
+stl = {}
+for name, options in {
+    "coarse": dict(stl_quality="coarse", stl_units="mm"),
+    "fine": dict(stl_quality="fine", stl_units="mm"),
+    "custom": dict(stl_deviation_mm=0.005, stl_angle_deg=2, stl_units="mm"),
+    "cm": dict(stl_quality="fine", stl_units="cm"),
+    "m": dict(stl_quality="fine", stl_units="m"),
+    "in": dict(stl_quality="fine", stl_units="in"),
+    "ft": dict(stl_quality="fine", stl_units="ft"),
+}.items():
+    path = out / f"files-stl-{name}.stl"
+    mcp.call("save_document", path=str(path), **options)
+    stl[name] = stl_info(path)
+    assert stl_prefs() == prefs, f"{name}: the user's STL options changed"
+assert stl["coarse"][0] < stl["fine"][0] < stl["custom"][0], stl
+for name, mm in {"coarse": 1, "fine": 1, "custom": 1, "cm": 10, "m": 1000, "in": 25.4, "ft": 304.8}.items():
+    # A coarse mesh's box is a little smaller than the cylinder's.
+    for side, want in zip(stl[name][1], (25.4, 50.8, 50.8)):
+        assert abs(side * mm - want) < 0.5, (name, stl[name])
+r = mcp.call("save_document", path=str(out / "files-stl.STEP"), stl_units="mm", expect_error=True)
+assert "STL" in r.text, r.text
+r = mcp.call("save_document", path=str(out / "files-stl-huge.stl"), stl_deviation_mm=10, stl_angle_deg=10,
+             expect_error=True)
+assert "deviation" in r.text and stl_prefs() == prefs, r.text
+
+# The user's own mesh options, a preset or a custom mesh, are put back after either kind of export.
+# Com $sw with the block active: the deviation follows the active document.
+quality, _, deviation, angle, _ = stl_prefs().split()
+SET_PRESET = "Com $sw SetUserPreferenceIntegerValue @(78, %s) | Out-Null"
+SET_CUSTOM = """Com $sw SetUserPreferenceDoubleValue @(2, [double]%s) | Out-Null
+Com $sw SetUserPreferenceDoubleValue @(3, [double]%s) | Out-Null"""
+try:
+    for kind, code in {"1": SET_PRESET % 1, "2": SET_PRESET % 2, "3": SET_CUSTOM % (0.00002, 0.1)}.items():
+        com(code)
+        users = stl_prefs()
+        assert users.split()[0] == kind, users
+        for i, options in enumerate((dict(stl_quality="coarse"), dict(stl_quality="fine"),
+                                     dict(stl_deviation_mm=0.005, stl_angle_deg=2))):
+            mcp.call("save_document", path=str(out / f"files-stl-user{kind}-{i}.stl"), **options)
+            assert stl_prefs() == users, f"{options}: the user's STL options {users} changed"
+finally:
+    # A hair less than it read, as StlDeviationToSet.
+    com(SET_CUSTOM % (float(deviation) * (1 - 1e-9), angle) if quality == "3" else SET_PRESET % quality)
+assert stl_prefs() == prefs, (stl_prefs(), prefs)
+
+# The unit in the reply, with a warning when it's the user's and not mm.
+units = prefs.split()[1]
+try:
+    com("Com $sw SetUserPreferenceIntegerValue @(211, 3) | Out-Null")
+    r = mcp.call("save_document", path=str(out / "files-stl-unit.stl"))
+    assert "in inches" in r.text and "give stl_units" in r.text, r.text
+    r = mcp.call("save_document", path=str(out / "files-stl-unit-mm.stl"), stl_units="mm")
+    assert r.text.endswith("coordinates in millimeters"), r.text
+finally:
+    com(f"Com $sw SetUserPreferenceIntegerValue @(211, {units}) | Out-Null")
+
+# ---- 3MF: the STL mesh options, and its contents whatever the user's options -----
+com("""$d = Com $sw ActiveDoc -Get
+Com $d SetMaterialPropertyName2 @('', 'SOLIDWORKS Materials', 'Plain Carbon Steel') | Out-Null
+$x = Com $d Extension -Get
+Com $x SetMaterialPropertyValues @([double[]](1, 0, 0, 1, 1, .5, .3, 0, 0), 1, $null) | Out-Null""")
+SET_3MF = "636, 637, 638 | %% { Com $sw SetUserPreferenceToggle @([int]$_, $%s) | Out-Null }"
+users_3mf = threemf_prefs()
+try:
+    for user, name, options, color, material in [
+            ("false", "coarse", dict(stl_quality="coarse", threemf_appearances=True), True, False),
+            ("false", "fine", dict(stl_quality="fine", threemf_materials=True, threemf_decals=True), False, True),
+            ("true", "custom", dict(stl_deviation_mm=0.005, stl_angle_deg=2, threemf_appearances=False,
+                                    threemf_materials=False, threemf_decals=False), False, False),
+            ("true", "default", {}, True, True)]:
+        com(SET_3MF % user)
+        before = threemf_prefs()
+        path = out / f"files-3mf-{name}.3mf"
+        r = mcp.call("save_document", path=str(path), **options)
+        assert "as 3MF" in r.text and "coordinates" not in r.text, r.text
+        model = model_3mf(path)
+        assert 'unit="millimeter"' in model, model[:500]
+        assert ("<m:color color=" in model, "Plain Carbon Steel" in model) == (color, material), (name, model[:900])
+        if name in stl:
+            assert abs(model.count("<triangle ") - stl[name][0]) <= 0.05 * stl[name][0], name
+        assert (threemf_prefs(), stl_prefs()) == (before, prefs), f"{name}: the user's options changed"
+finally:
+    com("\n".join(f"Com $sw SetUserPreferenceToggle @({p}, ${on.lower()}) | Out-Null"
+                  for p, on in zip((636, 637, 638), users_3mf.split())))
+assert threemf_prefs() == users_3mf
+r = mcp.call("save_document", path=str(out / "files-3mf-unit.3mf"), stl_units="mm", expect_error=True)
+assert "always in mm" in r.text, r.text
+
+# An assembly in one file, also when the user's option is a file per component.
+mcp.call("save_document", path=str(out / "files-stl-cylinder.SLDPRT"))
+mcp.call("create_assembly")
+mcp.call("insert_components", file=str(out / "files-stl-cylinder.SLDPRT"),
+         at=[{"origin_mm": [0, 0, 0]}, {"origin_mm": [100, 0, 0]}])
+one_file = com("Com $sw GetUserPreferenceToggle @(72)")
+try:
+    com("Com $sw SetUserPreferenceToggle @(72, $false) | Out-Null")
+    prefs = stl_prefs()
+    existing = set(out.iterdir())
+    path = out / "files-stl-assembly.stl"
+    mcp.call("save_document", path=str(path), stl_quality="fine", stl_units="mm")
+    assert stl_prefs() == prefs, "the user's STL options changed"
+    written = {p.name.lower() for p in set(out.iterdir()) - existing if p.suffix.lower() == ".stl"}
+    assert written == {path.name}, written
+    count, sides = stl_info(path)
+    assert count == 2 * stl["fine"][0] and sides[2] > 100, (count, sides)
+
+    # A 3MF is one file with both components too, without that option.
+    existing = set(out.iterdir())
+    path = out / "files-3mf-assembly.3mf"
+    mcp.call("save_document", path=str(path), stl_quality="fine")
+    written = {p.name.lower() for p in set(out.iterdir()) - existing if p.suffix.lower() in (".stl", ".3mf")}
+    assert written == {path.name}, written
+    model = model_3mf(path)
+    assert len(re.findall(r"<component [^>]*transform=", model)) == 2 and stl_prefs() == prefs, model[-900:]
+
+    r = mcp.call("save_document", document="files-stl-cylinder.SLDPRT", path=str(out / "files-stl-other.stl"),
+                 stl_deviation_mm=0.01, stl_angle_deg=5, expect_error=True)
+    assert "active document" in r.text, r.text
+finally:
+    com(f"Com $sw SetUserPreferenceToggle @(72, ${one_file.lower()}) | Out-Null")
+no_dialog_left()
 
 # ---- Opening ------------------------------------------------------------------
 close_all()

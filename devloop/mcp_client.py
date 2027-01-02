@@ -56,7 +56,7 @@ CALL_TIMEOUT_S = 90
 # Printed per result; the transcript always has everything.
 PRINT_LIMIT = 4000
 # What scenarios save and export; logs, transcripts and images stay.
-SAVED_FILES = {".sldprt", ".sldasm", ".slddrw", ".drwdot", ".step", ".igs", ".x_t", ".stl", ".dxf", ".pdf"}
+SAVED_FILES = {".sldprt", ".sldasm", ".slddrw", ".drwdot", ".step", ".igs", ".x_t", ".stl", ".3mf", ".dxf", ".pdf"}
 
 
 class ToolError(Exception):

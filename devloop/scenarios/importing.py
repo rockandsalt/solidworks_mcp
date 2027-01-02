@@ -15,6 +15,7 @@
 import math
 import re
 import shutil
+import struct
 import subprocess
 import time
 from pathlib import Path
@@ -209,10 +210,92 @@ mcp.call("close_document")
 # ---- Refusals ------------------------------------------------------------------------
 r = mcp.call("open_document", path=str(out / "imp-block.STEP"), read_only=True, expect_error=True)
 assert "read_only" in r.text, r.text
-r = mcp.call("open_document", path=str(out / "imp-block.stl"), expect_error=True)
-assert ".X_T" in r.text and ".STL" not in r.text, r.text
+r = mcp.call("open_document", path=str(out / "imp-block.3mf"), expect_error=True)
+assert ".X_T" in r.text and ".3MF" not in r.text, r.text
+r = mcp.call("open_document", path=str(out / "imp-block.STEP"), stl_units="mm", expect_error=True)
+assert "stl_units" in r.text, r.text
+
+# ---- STL: a solid of the right size, whatever the user's options ---------------
+def stl_import_prefs() -> str:
+    """Model type, units, as mesh body, segmented."""
+    return com("""$i = 208, 210 | % { Com $sw GetUserPreferenceIntegerValue @([int]$_) }
+$t = 679, 682 | % { Com $sw GetUserPreferenceToggle @([int]$_) }
+($i + $t) -join ' '""")
+
+
+def only_body() -> dict:
+    bodies = mcp.call("inspect_model", what="bodies").json["bodies"]
+    assert len(bodies) == 1, bodies
+    return bodies[0]
+
+
+def size(body: dict) -> list[float]:
+    return [b - a for a, b in zip(body["bbox_mm"]["min"], body["bbox_mm"]["max"])]
+
+
+prefs = stl_import_prefs()
+mcp.call("open_document", path=str(block))
+original = only_body()
+for units in ("mm", "in"):
+    mcp.call("save_document", path=str(out / f"imp-stl {units}.1.stl"), stl_quality="fine", stl_units=units)
+mcp.call("close_document")
+for units in ("mm", "in"):
+    path = out / f"imp-stl {units}.1.stl"
+    r = mcp.call("open_document", path=str(path), **({} if units == "mm" else {"stl_units": units}))
+    assert "imported" in r.text and "mesh is closed" in r.text, r.text
+    body = only_body()
+    assert body["solid"], body
+    assert all(abs(a - b) < 0.05 for a, b in zip(size(body), size(original))), (body, original)
+    assert abs(body["volume_mm3"] / original["volume_mm3"] - 1) < 0.01, (body, original)
+    assert stl_import_prefs() == prefs, "the user's STL import options changed"
+    r = mcp.call("open_document", path=str(path), expect_error=True)
+    assert "is open (never saved)" in r.text, r.text
+    mcp.call("close_document", discard_changes=True)
+
 r = mcp.call("open_document", path=str(out / "no-such.step"), expect_error=True)
 assert "no file" in r.text, r.text
+
+# A triangle missing: no solid. A blank normal: SolidWorks would stop with a message box.
+data = (out / "imp-stl mm.1.stl").read_bytes()
+count = int.from_bytes(data[80:84], "little")
+(out / "imp-hole.stl").write_bytes(data[:80] + (count - 1).to_bytes(4, "little") + data[84:-50])
+r = mcp.call("open_document", path=str(out / "imp-hole.stl"))
+assert "isn't closed" in r.text and not only_body()["solid"], r.text
+mcp.call("close_document", discard_changes=True)
+# An ASCII STL with a Latin-1 letter in its name, given with forward slashes. "normal" in the name
+# would stop SolidWorks with a message box, "vertex" spoil the mesh.
+def ascii_stl(data: bytes, name: bytes) -> bytes:
+    text = [b"solid " + name]
+    for t in range(int.from_bytes(data[80:84], "little")):
+        f = ["%.9g" % v for v in struct.unpack_from("<12f", data, 84 + 50 * t)]
+        text += [f"facet normal {' '.join(f[:3])}".encode(), b"outer loop"]
+        text += [f"vertex {' '.join(f[i:i + 3])}".encode() for i in (3, 6, 9)]
+        text += [b"endloop", b"endfacet"]
+    return b"\n".join(text + [b"endsolid " + name, b""])
+
+
+(out / "imp-ascii.stl").write_bytes(ascii_stl(data, b"caf\xe9"))
+r = mcp.call("open_document", path=(out / "imp-ascii.stl").as_posix())
+assert "mesh is closed" in r.text and only_body()["solid"], r.text
+mcp.call("close_document", discard_changes=True)
+(out / "imp-name.stl").write_bytes(ascii_stl(data, b"My_Vertex.1"))
+r = mcp.call("open_document", path=str(out / "imp-name.stl"), expect_error=True)
+assert "its name" in r.text, r.text
+# In the name of a later solid, "vertex" would lose that solid.
+(out / "imp-name2.stl").write_bytes(ascii_stl(data, b"a") + ascii_stl(data, b"vertex b"))
+r = mcp.call("open_document", path=str(out / "imp-name2.stl"), expect_error=True)
+assert "its name" in r.text, r.text
+# A corner that isn't a number.
+(out / "imp-nan.stl").write_bytes(data[:96] + struct.pack("<f", math.nan) + data[100:])
+r = mcp.call("open_document", path=str(out / "imp-nan.stl"), expect_error=True)
+assert "isn't a number" in r.text, r.text
+# Bytes after the last triangle would block SolidWorks.
+(out / "imp-trailing.stl").write_bytes(data + bytes(2))
+r = mcp.call("open_document", path=str(out / "imp-trailing.stl"), expect_error=True)
+assert "extra bytes" in r.text, r.text
+(out / "imp-blank.stl").write_bytes(data[:84] + bytes(12) + data[96:])
+r = mcp.call("open_document", path=str(out / "imp-blank.stl"), expect_error=True)
+assert "blank normal" in r.text, r.text
 
 # ---- Names: after the file, never one an open document has --------------------
 # SolidWorks would open a second "imp-block.SLDPRT", which close_document and
