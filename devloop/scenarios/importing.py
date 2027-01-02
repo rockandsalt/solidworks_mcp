@@ -281,6 +281,14 @@ mcp.call("close_document", discard_changes=True)
 (out / "imp-name.stl").write_bytes(ascii_stl(data, b"My_Vertex.1"))
 r = mcp.call("open_document", path=str(out / "imp-name.stl"), expect_error=True)
 assert "its name" in r.text, r.text
+# In the name of a later solid, "vertex" would lose that solid.
+(out / "imp-name2.stl").write_bytes(ascii_stl(data, b"a") + ascii_stl(data, b"vertex b"))
+r = mcp.call("open_document", path=str(out / "imp-name2.stl"), expect_error=True)
+assert "its name" in r.text, r.text
+# A corner that isn't a number.
+(out / "imp-nan.stl").write_bytes(data[:96] + struct.pack("<f", math.nan) + data[100:])
+r = mcp.call("open_document", path=str(out / "imp-nan.stl"), expect_error=True)
+assert "isn't a number" in r.text, r.text
 # Bytes after the last triangle would block SolidWorks.
 (out / "imp-trailing.stl").write_bytes(data + bytes(2))
 r = mcp.call("open_document", path=str(out / "imp-trailing.stl"), expect_error=True)

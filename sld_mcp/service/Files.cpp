@@ -9,121 +9,6 @@ using namespace sld_mcp::service;
 
 namespace
 {
-	// SolidWorks keeps the STL deviation as a size of the active document over a
-	// whole number, rounded down: writing back the value it reads can lose a
-	// step, a hair less doesn't (seen 2027-01-01, files.md).
-	double StlDeviationToSet(double deviation)
-	{
-		return deviation * (1.0 - 1e-9);
-	}
-
-	// Puts the user's STL mesh options back. Together: a quality preset
-	// overwrites the deviation and angle, and custom quality can't be set, it's
-	// what SolidWorks reads once those two match no preset.
-	class StlMeshRestore
-	{
-	public:
-		explicit StlMeshRestore(ISldWorks* app) : m_app(app)
-		{
-			m_read = SUCCEEDED(app->GetUserPreferenceIntegerValue(swSTLQuality, &m_quality)) &&
-				SUCCEEDED(app->GetUserPreferenceDoubleValue(swSTLDeviation, &m_deviation)) &&
-				SUCCEEDED(app->GetUserPreferenceDoubleValue(swSTLAngleTolerance, &m_angle));
-		}
-		~StlMeshRestore()
-		{
-			if (!m_read)
-				return;
-			VARIANT_BOOL ok = VARIANT_FALSE;
-			if (m_quality != swSTLQuality_Custom)
-			{
-				m_app->SetUserPreferenceIntegerValue(swSTLQuality, m_quality, &ok);
-				return;
-			}
-			m_app->SetUserPreferenceDoubleValue(swSTLDeviation, StlDeviationToSet(m_deviation), &ok);
-			m_app->SetUserPreferenceDoubleValue(swSTLAngleTolerance, m_angle, &ok);
-		}
-		StlMeshRestore(const StlMeshRestore&) = delete;
-		StlMeshRestore& operator=(const StlMeshRestore&) = delete;
-		[[nodiscard]] bool Read() const { return m_read; }
-
-	private:
-		ATL::CComPtr<ISldWorks> m_app;
-		bool m_read = false;
-		long m_quality = 0;
-		double m_deviation = 0.0;
-		double m_angle = 0.0;
-	};
-
-	grpc::Status Refused(const std::string& message)
-	{
-		return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, message);
-	}
-
-	// Sets the STL mesh options asked for, each read back; `mesh` puts the
-	// user's back.
-	grpc::Status ApplyStlMesh(ISldWorks* swApp, IModelDoc2* doc, const sld_mcp::v1::StlExport& stl,
-		std::optional<StlMeshRestore>& mesh)
-	{
-		if (!stl.has_quality() && !stl.has_deviation() && !stl.has_angle())
-			return grpc::Status::OK;
-		mesh.emplace(swApp);
-		if (!mesh->Read())
-			return Refused("couldn't read SolidWorks' STL options, to put them back after the export");
-		VARIANT_BOOL ok = VARIANT_FALSE;
-		if (stl.has_quality())
-		{
-			swApp->SetUserPreferenceIntegerValue(swSTLQuality, stl.quality(), &ok);
-			long now = -1;
-			swApp->GetUserPreferenceIntegerValue(swSTLQuality, &now);
-			if (now != stl.quality())
-				return Refused("SolidWorks didn't take the STL quality (swSTLQuality_e " +
-					std::to_string(stl.quality()) + ", it reads " + std::to_string(now) + ")");
-		}
-		if (stl.has_deviation())
-		{
-			ATL::CComPtr<IModelDoc2> active;
-			swApp->get_IActiveDoc2(&active);
-			if (!SameObject(active, doc))
-				return Refused("SolidWorks scales the STL deviation to the active document -- open_document this one "
-					"first, or use a quality preset");
-			swApp->SetUserPreferenceDoubleValue(swSTLDeviation, StlDeviationToSet(stl.deviation()), &ok);
-			double now = -1.0;
-			swApp->GetUserPreferenceDoubleValue(swSTLDeviation, &now);
-			// The steps are wide near the size of the model, and infinite past it.
-			if (!(std::abs(now - stl.deviation()) <= 0.1 * stl.deviation()))
-				return Refused("SolidWorks can't use an STL deviation of " + std::to_string(stl.deviation() * 1000.0) +
-					" mm for a model of this size (it would be " + std::to_string(now * 1000.0) + " mm)");
-		}
-		if (stl.has_angle())
-		{
-			swApp->SetUserPreferenceDoubleValue(swSTLAngleTolerance, stl.angle(), &ok);
-			double now = -1.0;
-			swApp->GetUserPreferenceDoubleValue(swSTLAngleTolerance, &now);
-			if (!(std::abs(now - stl.angle()) <= 1e-4))
-				return Refused("SolidWorks didn't take the STL angle of " + std::to_string(stl.angle()) +
-					" rad (it reads " + std::to_string(now) + ")");
-		}
-		return grpc::Status::OK;
-	}
-
-	// Sets the STL options asked for; `prefs` and `mesh` put the user's back.
-	// Each is read back: an STL doesn't say its unit, so one in the wrong unit
-	// would go unnoticed.
-	grpc::Status ApplyStlOptions(ISldWorks* swApp, IModelDoc2* doc, const sld_mcp::v1::StlExport& stl,
-		PreferenceToggles& prefs, std::optional<StlMeshRestore>& mesh)
-	{
-		if (grpc::Status status = ApplyStlMesh(swApp, doc, stl, mesh); !status.ok())
-			return status;
-		if (stl.has_length_unit() && !prefs.SetInteger(swExportStlUnits, stl.length_unit()))
-			return Refused("SolidWorks didn't take the STL unit (swLengthUnit_e " +
-				std::to_string(stl.length_unit()) + ")");
-		// Else an assembly becomes a file per component under other names, unchecked
-		// for overwriting, and none at the path.
-		if (!prefs.Set(swSTLComponentsIntoOneFile, true))
-			return Refused("SolidWorks didn't take the option to save all components in one STL file");
-		return grpc::Status::OK;
-	}
-
 	// The units a document shows its lengths in, and its drafting standard.
 	void ReadUnits(IModelDocExtension* ext, sld_mcp::v1::DocumentUnits* out)
 	{
@@ -399,6 +284,85 @@ namespace
 			created.dwHighDateTime, created.dwLowDateTime);
 		return text;
 	}
+
+	// Sets a 3MF's or an STL's options, where asked; `prefs` and `mesh` put the
+	// user's back. Each is read back: an STL doesn't say its unit, so one in the
+	// wrong unit would go unnoticed.
+	grpc::Status ApplyMeshOptions(ISldWorks* swApp, IModelDoc2* doc, const sld_mcp::v1::SaveDocumentRequest& request,
+		PreferenceToggles& prefs, std::optional<StlMeshRestore<ISldWorks>>& mesh,
+		sld_mcp::v1::SaveDocumentResponse* response)
+	{
+		const sld_mcp::v1::StlExport& stl = request.stl();
+		ATL::CComPtr<IModelDoc2> active;
+		swApp->get_IActiveDoc2(&active);
+		if (grpc::Status status = ApplyStlMesh(swApp, SameObject(active, doc), stl, mesh); !status.ok())
+			return status;
+		if (request.has_three_mf())
+		{
+			const sld_mcp::v1::ThreeMfExport& threeMf = request.three_mf();
+			if ((threeMf.has_appearances() && !prefs.Set(sw3MFAppearances, threeMf.appearances())) ||
+				(threeMf.has_materials() && !prefs.Set(sw3MFMaterials, threeMf.materials())) ||
+				(threeMf.has_decals() && !prefs.Set(sw3MFDecals, threeMf.decals())))
+				return PreferenceRefused("SolidWorks didn't take the 3MF options (appearances, materials, decals)");
+			return grpc::Status::OK;
+		}
+		if (stl.has_length_unit() && !prefs.SetInteger(swExportStlUnits, stl.length_unit()))
+			return PreferenceRefused("SolidWorks didn't take the STL unit (swLengthUnit_e " +
+				std::to_string(stl.length_unit()) + ")");
+		// Else an assembly becomes a file per component under other names, unchecked
+		// for overwriting, and none at the path. (A 3MF is one file either way.)
+		if (!prefs.Set(swSTLComponentsIntoOneFile, true))
+			return PreferenceRefused("SolidWorks didn't take the option to save all components in one STL file");
+		long unit = 0;
+		if (SUCCEEDED(swApp->GetUserPreferenceIntegerValue(swExportStlUnits, &unit)))
+			response->set_stl_length_unit(static_cast<int32_t>(unit));
+		return grpc::Status::OK;
+	}
+
+	// A drawing's PDF: which sheets (all of them unless named, rather than
+	// whatever the user last picked), and color for this export only.
+	grpc::Status ApplyPdfOptions(ISldWorks* swApp, IModelDoc2* doc, const sld_mcp::v1::SaveDocumentRequest& request,
+		PreferenceToggles& prefs, ATL::CComPtr<IDispatch>& exportData, sld_mcp::v1::SaveDocumentResponse* response)
+	{
+		const ATL::CComQIPtr<IDrawingDoc> drawing(doc);
+		if (!drawing)
+			return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "only a drawing has sheets to export to PDF");
+		const std::vector<DrawingSheet> sheets = DrawingSheets(drawing);
+		std::vector<std::string> wanted;
+		for (const std::string& name : request.pdf().sheets())
+		{
+			const DrawingSheet* sheet = FindSheet(sheets, name);
+			if (!sheet)
+				return grpc::Status(grpc::StatusCode::NOT_FOUND,
+					"the drawing has no sheet \"" + name + "\" -- its sheets: " + SheetList(sheets));
+			wanted.push_back(sheet->name);
+		}
+		std::vector<ATL::CComBSTR> names;
+		for (const DrawingSheet& sheet : sheets)
+			if (wanted.empty() || std::find(wanted.begin(), wanted.end(), sheet.name) != wanted.end())
+			{
+				names.emplace_back(FromUtf8(sheet.name));
+				response->add_pdf_sheets(sheet.name);
+			}
+
+		HRESULT hr = swApp->GetExportFileData(swExportPdfData, &exportData);
+		const ATL::CComQIPtr<IExportPdfData> pdf(exportData.p);
+		if (FAILED(hr) || !pdf)
+			return ComError("ISldWorks::GetExportFileData(swExportPdfData)", FAILED(hr) ? hr : E_NOINTERFACE);
+		// Every sheet by name too: SetSheets returns false for
+		// swExportData_ExportAllSheets / ExportCurrentSheet even though it
+		// takes them (GetWhichSheets reads back), true only for a list.
+		VARIANT_BOOL set = VARIANT_FALSE;
+		hr = pdf->SetSheets(swExportData_ExportSpecifiedSheets, comvariant::FromBstrs(names), &set);
+		if (FAILED(hr))
+			return ComError("IExportPdfData::SetSheets", hr);
+		if (!set)
+			return grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks didn't take the sheets to export to PDF");
+		pdf->put_ViewPdfAfterSaving(VARIANT_FALSE);
+		if (request.pdf().has_color())
+			prefs.Set(swPDFExportInColor, request.pdf().color());
+		return grpc::Status::OK;
+	}
 }
 
 grpc::Status SolidWorksService::GetActiveDocument(grpc::ServerContext* context,
@@ -608,59 +572,15 @@ grpc::Status SolidWorksService::SaveDocument(grpc::ServerContext* context,
 			}
 		}
 
-		// A drawing's PDF: which sheets (all of them unless named, rather than
-		// whatever the user last picked), and color for this export only.
 		ATL::CComPtr<IDispatch> exportData;
 		PreferenceToggles prefs(swApp);
+		std::optional<StlMeshRestore<ISldWorks>> stlMesh;
 		if (!inPlace && request->has_pdf())
-		{
-			const ATL::CComQIPtr<IDrawingDoc> drawing(doc.p);
-			if (!drawing)
-				return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "only a drawing has sheets to export to PDF");
-			const std::vector<DrawingSheet> sheets = DrawingSheets(drawing);
-			std::vector<std::string> wanted;
-			for (const std::string& name : request->pdf().sheets())
-			{
-				const DrawingSheet* sheet = FindSheet(sheets, name);
-				if (!sheet)
-					return grpc::Status(grpc::StatusCode::NOT_FOUND,
-						"the drawing has no sheet \"" + name + "\" -- its sheets: " + SheetList(sheets));
-				wanted.push_back(sheet->name);
-			}
-			std::vector<ATL::CComBSTR> names;
-			for (const DrawingSheet& sheet : sheets)
-				if (wanted.empty() || std::find(wanted.begin(), wanted.end(), sheet.name) != wanted.end())
-				{
-					names.emplace_back(FromUtf8(sheet.name));
-					response->add_pdf_sheets(sheet.name);
-				}
-
-			hr = swApp->GetExportFileData(swExportPdfData, &exportData);
-			const ATL::CComQIPtr<IExportPdfData> pdf(exportData.p);
-			if (FAILED(hr) || !pdf)
-				return ComError("ISldWorks::GetExportFileData(swExportPdfData)", FAILED(hr) ? hr : E_NOINTERFACE);
-			// Every sheet by name too: SetSheets returns false for
-			// swExportData_ExportAllSheets / ExportCurrentSheet even though it
-			// takes them (GetWhichSheets reads back), true only for a list.
-			VARIANT_BOOL set = VARIANT_FALSE;
-			hr = pdf->SetSheets(swExportData_ExportSpecifiedSheets, comvariant::FromBstrs(names), &set);
-			if (FAILED(hr))
-				return ComError("IExportPdfData::SetSheets", hr);
-			if (!set)
-				return grpc::Status(grpc::StatusCode::INTERNAL, "SolidWorks didn't take the sheets to export to PDF");
-			pdf->put_ViewPdfAfterSaving(VARIANT_FALSE);
-			if (request->pdf().has_color())
-				prefs.Set(swPDFExportInColor, request->pdf().color());
-		}
-		std::optional<StlMeshRestore> stlMesh;
-		if (!inPlace && request->has_stl())
-		{
-			if (const grpc::Status status = ApplyStlOptions(swApp, doc, request->stl(), prefs, stlMesh); !status.ok())
+			if (grpc::Status status = ApplyPdfOptions(swApp, doc, *request, prefs, exportData, response); !status.ok())
 				return status;
-			long unit = 0;
-			if (SUCCEEDED(swApp->GetUserPreferenceIntegerValue(swExportStlUnits, &unit)))
-				response->set_stl_length_unit(static_cast<int32_t>(unit));
-		}
+		if (!inPlace && (request->has_stl() || request->has_three_mf()))
+			if (grpc::Status status = ApplyMeshOptions(swApp, doc, *request, prefs, stlMesh, response); !status.ok())
+				return status;
 
 		// An imported assembly's parts have never been saved (there's no file
 		// at their path yet): Save As writes them into the working directory
@@ -784,7 +704,7 @@ grpc::Status SolidWorksService::OpenDocument(grpc::ServerContext* context,
 						prefs.SetInteger(swImportStlVrmlUnits, request->stl_unit()) &&
 						prefs.Set(swVrmlStlImportAsPSMesh, false) &&
 						prefs.Set(swVrmlStlImportSegmented, false)))
-					return Refused("SolidWorks didn't take the options to import an STL as a solid in that unit");
+					return PreferenceRefused("SolidWorks didn't take the options to import an STL as a solid in that unit");
 				hr = swApp->LoadFile4(path, ATL::CComBSTR(L"r"), nullptr, &errors, &doc);
 			}
 			if (FAILED(hr))

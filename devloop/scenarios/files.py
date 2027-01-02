@@ -1,7 +1,7 @@
 # save_document / open_document against real SolidWorks: save in place and
 # Save As, exports, copies, refusing to overwrite, opening (and re-activating)
 # parts, an assembly and a drawing, read-only, and an assembly whose part has
-# gone missing; a multi-sheet drawing's PDF (all / named sheets, color); STL quality and units; new
+# gone missing; a multi-sheet drawing's PDF (all / named sheets, color); STL quality and units; 3MF mesh and contents; new
 # drawings from templates, sheet formats, paper sizes and unit systems
 # (docs/notes/files.md). The assembly's components and the
 # drawing's view are made through COM as in drawings.py. Run with:
@@ -11,6 +11,7 @@ import re
 import struct
 import subprocess
 import time
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -81,6 +82,17 @@ def stl_info(path: Path) -> tuple[int, list[float]]:
     sides = sorted(max(axis) - min(axis) for axis in zip(*points))
     print(f"    {path.name}: {count} triangles, {sides}")
     return count, sides
+
+
+def model_3mf(path: Path) -> str:
+    """The model XML of a 3MF."""
+    with zipfile.ZipFile(path) as z:
+        return z.read("3D/3dmodel.model").decode("utf-8")
+
+
+def threemf_prefs() -> str:
+    """The user's 3MF options: appearances, materials, decals."""
+    return com("(636, 637, 638 | % { Com $sw GetUserPreferenceToggle @([int]$_) }) -join ' '")
 
 
 def stl_prefs() -> str:
@@ -206,6 +218,38 @@ try:
 finally:
     com(f"Com $sw SetUserPreferenceIntegerValue @(211, {units}) | Out-Null")
 
+# ---- 3MF: the STL mesh options, and its contents whatever the user's options -----
+com("""$d = Com $sw ActiveDoc -Get
+Com $d SetMaterialPropertyName2 @('', 'SOLIDWORKS Materials', 'Plain Carbon Steel') | Out-Null
+$x = Com $d Extension -Get
+Com $x SetMaterialPropertyValues @([double[]](1, 0, 0, 1, 1, .5, .3, 0, 0), 1, $null) | Out-Null""")
+SET_3MF = "636, 637, 638 | %% { Com $sw SetUserPreferenceToggle @([int]$_, $%s) | Out-Null }"
+users_3mf = threemf_prefs()
+try:
+    for user, name, options, color, material in [
+            ("false", "coarse", dict(stl_quality="coarse", threemf_appearances=True), True, False),
+            ("false", "fine", dict(stl_quality="fine", threemf_materials=True, threemf_decals=True), False, True),
+            ("true", "custom", dict(stl_deviation_mm=0.005, stl_angle_deg=2, threemf_appearances=False,
+                                    threemf_materials=False, threemf_decals=False), False, False),
+            ("true", "default", {}, True, True)]:
+        com(SET_3MF % user)
+        before = threemf_prefs()
+        path = out / f"files-3mf-{name}.3mf"
+        r = mcp.call("save_document", path=str(path), **options)
+        assert "as 3MF" in r.text and "coordinates" not in r.text, r.text
+        model = model_3mf(path)
+        assert 'unit="millimeter"' in model, model[:500]
+        assert ("<m:color color=" in model, "Plain Carbon Steel" in model) == (color, material), (name, model[:900])
+        if name in stl:
+            assert abs(model.count("<triangle ") - stl[name][0]) <= 0.05 * stl[name][0], name
+        assert (threemf_prefs(), stl_prefs()) == (before, prefs), f"{name}: the user's options changed"
+finally:
+    com("\n".join(f"Com $sw SetUserPreferenceToggle @({p}, ${on.lower()}) | Out-Null"
+                  for p, on in zip((636, 637, 638), users_3mf.split())))
+assert threemf_prefs() == users_3mf
+r = mcp.call("save_document", path=str(out / "files-3mf-unit.3mf"), stl_units="mm", expect_error=True)
+assert "always in mm" in r.text, r.text
+
 # An assembly in one file, also when the user's option is a file per component.
 mcp.call("save_document", path=str(out / "files-stl-cylinder.SLDPRT"))
 mcp.call("create_assembly")
@@ -223,6 +267,15 @@ try:
     assert written == {path.name}, written
     count, sides = stl_info(path)
     assert count == 2 * stl["fine"][0] and sides[2] > 100, (count, sides)
+
+    # A 3MF is one file with both components too, without that option.
+    existing = set(out.iterdir())
+    path = out / "files-3mf-assembly.3mf"
+    mcp.call("save_document", path=str(path), stl_quality="fine")
+    written = {p.name.lower() for p in set(out.iterdir()) - existing if p.suffix.lower() in (".stl", ".3mf")}
+    assert written == {path.name}, written
+    model = model_3mf(path)
+    assert len(re.findall(r"<component [^>]*transform=", model)) == 2 and stl_prefs() == prefs, model[-900:]
 
     r = mcp.call("save_document", document="files-stl-cylinder.SLDPRT", path=str(out / "files-stl-other.stl"),
                  stl_deviation_mm=0.01, stl_angle_deg=5, expect_error=True)

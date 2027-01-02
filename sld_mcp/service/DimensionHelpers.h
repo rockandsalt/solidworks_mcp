@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Common.h"
+#include "PreferenceHelpers.h"
 
 namespace sld_mcp::service
 {
@@ -31,31 +32,26 @@ namespace sld_mcp::service
 		~PreferenceToggles()
 		{
 			for (auto it = m_saved.rbegin(); it != m_saved.rend(); ++it)
-				m_app->SetUserPreferenceToggle(it->first, it->second);
+				if (!WriteToggle(m_app.p, it->first, it->second != VARIANT_FALSE))
+					TraceNotRestored(it->first);
 			for (auto it = m_savedIntegers.rbegin(); it != m_savedIntegers.rend(); ++it)
-			{
-				VARIANT_BOOL ok = VARIANT_FALSE;
-				m_app->SetUserPreferenceIntegerValue(it->first, it->second, &ok);
-			}
+				if (!WriteInteger(m_app.p, it->first, it->second))
+					TraceNotRestored(it->first);
 			for (auto it = m_savedDoubles.rbegin(); it != m_savedDoubles.rend(); ++it)
-			{
-				VARIANT_BOOL ok = VARIANT_FALSE;
-				m_app->SetUserPreferenceDoubleValue(it->first, it->second, &ok);
-			}
+				if (!SameDouble(WriteDouble(m_app.p, it->first, it->second), it->second))
+					TraceNotRestored(it->first);
 		}
 		PreferenceToggles(const PreferenceToggles&) = delete;
 		PreferenceToggles& operator=(const PreferenceToggles&) = delete;
 
-		// Set and SetInteger: whether SolidWorks took the value (it reads back).
+		// Each: whether SolidWorks took the value (it reads back).
 		bool Set(long preference, bool on)
 		{
 			VARIANT_BOOL previous = VARIANT_FALSE;
 			if (FAILED(m_app->GetUserPreferenceToggle(preference, &previous)))
 				return false;
 			m_saved.emplace_back(preference, previous);
-			m_app->SetUserPreferenceToggle(preference, on ? VARIANT_TRUE : VARIANT_FALSE);
-			VARIANT_BOOL now = VARIANT_FALSE;
-			return SUCCEEDED(m_app->GetUserPreferenceToggle(preference, &now)) && (now != VARIANT_FALSE) == on;
+			return WriteToggle(m_app.p, preference, on);
 		}
 
 		bool SetInteger(long preference, long value)
@@ -64,23 +60,21 @@ namespace sld_mcp::service
 			if (FAILED(m_app->GetUserPreferenceIntegerValue(preference, &previous)))
 				return false;
 			m_savedIntegers.emplace_back(preference, previous);
-			VARIANT_BOOL ok = VARIANT_FALSE;
-			m_app->SetUserPreferenceIntegerValue(preference, value, &ok);
-			long now = 0;
-			return SUCCEEDED(m_app->GetUserPreferenceIntegerValue(preference, &now)) && now == value;
+			return WriteInteger(m_app.p, preference, value);
 		}
 
-		void SetDouble(long preference, double value)
+		bool SetDouble(long preference, double value)
 		{
 			double previous = 0.0;
 			if (FAILED(m_app->GetUserPreferenceDoubleValue(preference, &previous)))
-				return;
+				return false;
 			m_savedDoubles.emplace_back(preference, previous);
-			VARIANT_BOOL ok = VARIANT_FALSE;
-			m_app->SetUserPreferenceDoubleValue(preference, value, &ok);
+			return SameDouble(WriteDouble(m_app.p, preference, value), value);
 		}
 
 	private:
+		static bool SameDouble(double now, double wanted) { return std::abs(now - wanted) <= 1e-9 * (1.0 + std::abs(wanted)); }
+
 		ATL::CComPtr<ISldWorks> m_app;
 		std::vector<std::pair<long, VARIANT_BOOL>> m_saved;
 		std::vector<std::pair<long, long>> m_savedIntegers;

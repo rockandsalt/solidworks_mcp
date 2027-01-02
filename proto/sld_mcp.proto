@@ -969,8 +969,20 @@ message SaveDocumentRequest {
   // Window title, full path or file name of an open document, in any case.
   // Empty: the active document. Another one is saved without activating it.
   string document = 5;
-  // Set for an STL export.
+  // Set for an STL export, and for a 3MF's mesh (the same options of
+  // SolidWorks; no length_unit, a 3MF is always in mm and says so).
   StlExport stl = 6;
+  // Set for a 3MF export.
+  ThreeMfExport three_mf = 7;
+}
+
+// What a 3MF holds besides the mesh, for this export only (the user's options
+// are put back after); unset = the user's. FAILED_PRECONDITION when SolidWorks
+// doesn't take one.
+message ThreeMfExport {
+  optional bool appearances = 1;
+  optional bool materials = 2;
+  optional bool decals = 3;
 }
 
 // STL export: an assembly's components all go in the one file at the path,
